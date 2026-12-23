@@ -1,0 +1,10 @@
+{
+  "name": "WMS-PWA-Fisico",
+  "short_name": "WMS Fisico",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#0b5ed7"
+ 
+}
