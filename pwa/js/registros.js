@@ -52,6 +52,17 @@ function norm(val) {
   return String(val || '').trim().toUpperCase();
 }
 
+function normUuid(val) {
+  return String(val || '').trim().toLowerCase();
+}
+
+function getKeyRegistro(r) {
+  const uuid = normUuid(r?.clientUuid ?? r?.ClientUuid);
+  if (uuid) return `uuid:${uuid}`;
+  if (r?.idNo_general) return `sql:${r.idNo_general}`;
+  return `tmp:${norm(r?.articulo)}|${norm(r?.ubicacion)}|${norm(r?.lote)}|${r?.conteo || 0}`;
+}
+
 function getUsuarioActivo(ctx) {
   return norm(state.sesion?.usuario || ctx?.usuario || '');
 }
@@ -85,7 +96,7 @@ function getRegistrosCombinados(ctx, usuarioActivo) {
 
   for (const r of registrosRemotos) {
     if (!coincideContexto(r, ctx, usuarioActivo)) continue;
-    const key = r.clientUuid || `sql-${r.idNo_general}`;
+    const key = getKeyRegistro(r);
     mapa.set(key, {
       ...r,
       descripcion: r.descripcion || resolverDescripcion(r.articulo),
@@ -94,8 +105,9 @@ function getRegistrosCombinados(ctx, usuarioActivo) {
   }
 
   for (const r of state.registros) {
+    if (r.synced) continue;
     if (!coincideContexto(r, ctx, usuarioActivo)) continue;
-    const key = r.clientUuid;
+    const key = getKeyRegistro(r);
     const previo = mapa.get(key);
     mapa.set(key, {
       ...(previo || {}),
@@ -334,7 +346,9 @@ export function renderRegistros() {
       const base = combinados.find((x) => x.clientUuid === btn.dataset.del);
       if (!base) return;
 
-      const idxLocal = state.registros.findIndex((x) => x.clientUuid === base.clientUuid);
+      const idxLocal = state.registros.findIndex(
+        (x) => normUuid(x.clientUuid) === normUuid(base.clientUuid)
+      );
       const actualizado = {
         ...base,
         modo: 'ANULAR',
@@ -366,10 +380,10 @@ export async function sincronizarCola() {
       alert('Error parcial al sincronizar: ' + JSON.stringify(out.errores));
       return;
     }
-    pendientes.forEach((p) => {
-      p.synced = true;
-      p.modo = 'SYNCED';
-    });
+
+    const keysEnviados = new Set(pendientes.map(getKeyRegistro));
+    state.registros = state.registros.filter((r) => !keysEnviados.has(getKeyRegistro(r)));
+
     guardarCola();
     if (callbacks.onEstadoChange) callbacks.onEstadoChange();
     await cargarRegistrosSQL(true);

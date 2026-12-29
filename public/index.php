@@ -87,11 +87,46 @@ switch ($route) {
     case 'ubicaciones':
         BodegasController::handle();
         break;
-     case 'plantillas':
+
+    case 'plantillas':
         require_once __DIR__ . '/../src/Controllers/PlantillasController.php';
         PlantillasController::handle();
-        break;   
+        break;
 
+    case 'conteo':
+        Auth::requireLogin();
+        $title = 'Monitor de Conteo Físico — FARCOSA WMS';
+        ob_start();
+        require __DIR__ . '/../src/Views/conteo_monitor.php';
+        $contenido = ob_get_clean();
+        $content = $contenido;
+        require __DIR__ . '/../src/Views/layout.php';
+        break;
+
+    case 'conteo_boleta':
+        Auth::requireLogin();
+        $title = 'Boleta de Conteo Físico — FARCOSA WMS';
+        $boletaView = __DIR__ . '/../src/Views/conteo_boleta.php';
+        if (is_file($boletaView)) {
+            require $boletaView;
+        } else {
+            ob_start();
+            ?>
+            <div class="wms-card p-4">
+              <h4 class="fw-bold mb-1">Boleta Softland ERP en preparación</h4>
+              <div class="text-muted small mb-3">
+                La vista imprimible <code>src/Views/conteo_boleta.php</code> aún no está creada.
+              </div>
+              <a href="/?r=conteo" class="btn btn-primary btn-sm">Volver al Monitor de Conteo</a>
+            </div>
+            <?php
+            $contenido = ob_get_clean();
+            $content = $contenido;
+            require __DIR__ . '/../src/Views/layout.php';
+        }
+        break;
+
+    case 'dashboard':
     case 'home':
         Auth::requireLogin();
         Auth::requirePermission('HOME.VER');
