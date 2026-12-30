@@ -18,9 +18,9 @@ $verAsset       = (string)time();
             <p class="monitor-subtitle" id="monitorMeta">Cargando contexto de plantilla y división...</p>
         </div>
         <div class="monitor-actions">
-            <button type="button" class="btn-icon" id="btnRefrescar" title="Refrescar desde SQL">↻ Refrescar</button>
-            <button type="button" class="btn-icon" id="btnExportCsv" title="Exportar CSV Softland por bodega">⬇ CSV Softland</button>
-            <button type="button" class="btn-icon" id="btnBoleta" title="Abrir boleta imprimible tamaño carta">🖨 Boleta</button>
+            <button type="button" class="btn-icon" id="btnRefrescar" title="Refrescar desde SQL" aria-label="Refrescar">↻</button>
+            <button type="button" class="btn-icon" id="btnExportCsv" title="Exportar CSV Softland por bodega" aria-label="Exportar CSV">⬇ CSV</button>
+            <button type="button" class="btn-icon" id="btnBoleta" title="Abrir boleta imprimible tamaño carta" aria-label="Boleta">🖨</button>
         </div>
     </header>
 
@@ -31,18 +31,20 @@ $verAsset       = (string)time();
         <select id="fBodega" aria-label="Bodega">
             <option value="">Todas las bodegas</option>
         </select>
-        <input id="fRack" type="text" placeholder="Rack (ej. RACK 14, Messanini)" />
+        <select id="fUsuario" aria-label="Usuario">
+            <option value="">Todos los usuarios</option>
+        </select>
+        <input id="fRack" type="text" placeholder="Rack (ej. RACK A)" />
         <select id="fCruce" aria-label="Cruce">
             <option value="TODOS">Todos los cruces</option>
-            <option value="NO_CONTADO">Solo teórico (pendiente)</option>
             <option value="NO_EN_TEORICO">Fuera de corte</option>
             <option value="DIF">Con diferencia</option>
-            <option value="DIF_RONDAS">Δ C2-C1 distinto de 0</option>
         </select>
-        <input id="fBuscar" type="search" placeholder="Código, descripción, lote o ubicación" />
+        <input id="fBuscar" type="search" placeholder="Código, descripción, lote, serie, usuario o ubicación" />
         <label class="chk-inline">
-            <input id="fSoloDif" type="checkbox" /> Solo diferencias (CSV)
+            <input id="fSoloDif" type="checkbox" /> Solo dif. (CSV)
         </label>
+        <button type="button" class="btn-outline" id="btnLimpiarFiltros" title="Limpiar filtros">✕</button>
     </div>
 
     <div id="monitorKpis" class="kpi-grid"></div>
@@ -59,26 +61,13 @@ $verAsset       = (string)time();
     </div>
 
     <div class="table-wrap">
-        <table class="monitor-table">
-            <thead>
-                <tr>
-                    <th>Nivel / Clave</th>
-                    <th>Cobertura (n/N)</th>
-                    <th>Teórico</th>
-                    <th>C1</th>
-                    <th>C2</th>
-                    <th>C3</th>
-                    <th>Físico</th>
-                    <th>Dif. Und</th>
-                    <th>Dif. USD</th>
-                    <th>Δ C2-C1</th>
-                    <th>Estado / Acciones</th>
-                </tr>
-            </thead>
+        <table class="monitor-table" id="tablaRegistros">
+            <thead id="monitorThead"></thead>
             <tbody id="monitorBody"></tbody>
         </table>
     </div>
 
+    <div id="monitorPager" class="pager-bar"></div>
     <div id="conteo-monitor-app"></div>
     <aside id="editorDrawer" class="drawer hidden" aria-live="polite"></aside>
 </section>
