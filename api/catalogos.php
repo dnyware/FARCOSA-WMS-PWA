@@ -2,178 +2,131 @@
 declare(strict_types=1);
 
 header('Content-Type: application/json; charset=utf-8');
-
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     http_response_code(405);
-    echo json_encode(['ok' => false, 'error' => 'Método no permitido. Use GET.']);
-    exit;
+    exit(json_encode(['ok' => false, 'error' => 'Método no permitido. Use GET.']));
 }
 
-$serverName = getenv('DB_HOST') ?: '127.0.0.1';
-$database   = getenv('DB_NAME') ?: 'WMSApp_FARCOSA';
-$username   = getenv('DB_USER') ?: 'sa';
-$password   = getenv('DB_PASS') ?: 'Farcosa1.*';
+require_once __DIR__ . '/../src/Config/db.php';
 
-try {
-    $pdo = new PDO(
-        "sqlsrv:Server={$serverName};Database={$database};TrustServerCertificate=true",
-        $username,
-        $password,
-        [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]
+function jsonOut(int $code, array $payload): never {
+    http_response_code($code);
+    exit(json_encode($payload));
+}
+
+function fetchSeriesPorRef(PDO $pdo, int $ref): array {
+    $stmt = $pdo->prepare(
+        "SELECT s.idNo_general, s.SerieNumero
+           FROM dbo.InventarioConteoSerie s
+           JOIN dbo.InventarioConteo ic ON ic.idNo_general = s.idNo_general
+          WHERE s.EstadoSerie = 'ACTIVO' AND ic.idNo_Referencia = :ref"
     );
-} catch (Throwable $e) {
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'Error de conexión a SQL Server.']);
-    exit;
+    $stmt->execute([':ref' => $ref]);
+    $out = [];
+    foreach ($stmt->fetchAll() as $s) {
+        $out[(int)$s['idNo_general']][] = $s['SerieNumero'];
+    }
+    return $out;
 }
 
-$tipo = $_GET['tipo'] ?? 'plantillas';
-
 try {
-    if ($tipo === 'plantillas') {
-        $stmt = $pdo->query(
-            "SELECT idNo_Referencia, Descripcion, Tipo, Estado, FechaInicio, FechaFinal,
-                    UPPER(LTRIM(RTRIM(Division))) AS Division, RequiereSerieTeorica
+    $pdo  = db();
+    $tipo = $_GET['tipo'] ?? 'plantillas';
+
+    $data = match ($tipo) {
+        'plantillas' => $pdo->query(
+            "SELECT idNo_Referencia, Descripcion, Tipo, Estado, FechaInicio, FechaFinal, RequiereSerieTeorica,
+                    CASE
+                        WHEN UPPER(LTRIM(RTRIM(COALESCE(Division, '')))) LIKE 'F%' OR UPPER(LTRIM(RTRIM(COALESCE(Tipo, '')))) = 'F' THEN 'FARMACO'
+                        WHEN UPPER(LTRIM(RTRIM(COALESCE(Division, '')))) LIKE 'C%' OR UPPER(LTRIM(RTRIM(COALESCE(Tipo, '')))) = 'C' THEN 'CONSUMO'
+                        ELSE COALESCE(NULLIF(UPPER(LTRIM(RTRIM(Division))), ''), 'CONSUMO')
+                    END AS Division
                FROM dbo.PlantillaReferencia
               WHERE Estado IN ('P', 'A')
               ORDER BY idNo_Referencia DESC"
-        );
-        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll()]);
-        exit;
-    }
+        )->fetchAll(),
 
-    if ($tipo === 'bodegas') {
-        $division = strtoupper(trim((string)($_GET['division'] ?? 'CONSUMO')));
-        $esFarma  = str_starts_with($division, 'F');
+        'bodegas' => (function () use ($pdo) {
+            $pref = str_starts_with(strtoupper(trim((string)($_GET['division'] ?? 'CONSUMO'))), 'F') ? 'F%' : 'C%';
+            $stmt = $pdo->prepare(
+                "SELECT Bodega, Nombre, TipoBodega FROM dbo.Bodegas
+                  WHERE Activo = 1 AND (UPPER(TipoBodega) = 'MIXTA' OR UPPER(TipoBodega) LIKE :p OR UPPER(Bodega) LIKE :b)
+                  ORDER BY Bodega"
+            );
+            $stmt->execute([':p' => $pref, ':b' => $pref]);
+            return $stmt->fetchAll();
+        })(),
 
-        $sql = $esFarma
-            ? "SELECT Bodega, Nombre, TipoBodega
-                 FROM dbo.Bodegas
-                WHERE Activo = 1
-                  AND (UPPER(TipoBodega) = 'MIXTA' OR UPPER(TipoBodega) LIKE 'F%' OR UPPER(Bodega) LIKE 'F%')
-                ORDER BY Bodega"
-            : "SELECT Bodega, Nombre, TipoBodega
-                 FROM dbo.Bodegas
-                WHERE Activo = 1
-                  AND (UPPER(TipoBodega) = 'MIXTA' OR UPPER(TipoBodega) LIKE 'C%' OR UPPER(Bodega) LIKE 'C%')
-                ORDER BY Bodega";
+        'racks' => (function () use ($pdo) {
+            $stmt = $pdo->prepare(
+                "SELECT DISTINCT UPPER(LTRIM(RTRIM(Rack))) AS Rack, UPPER(LTRIM(RTRIM(LocalizacionNombre))) AS LocalizacionNombre
+                   FROM dbo.Localizaciones
+                  WHERE Activa = 1 AND UPPER(LTRIM(RTRIM(Bodega))) = :bodega
+                  ORDER BY Rack, LocalizacionNombre"
+            );
+            $stmt->execute([':bodega' => strtoupper(substr(trim((string)($_GET['bodega'] ?? '')), 0, 4))]);
+            return $stmt->fetchAll();
+        })(),
 
-        $stmt = $pdo->query($sql);
-        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll()]);
-        exit;
-    }
+        'articulos' => (function () use ($pdo) {
+            $div = strtoupper(trim((string)($_GET['division'] ?? '')));
+            $sql = "SELECT TOP (2000) LTRIM(RTRIM(Articulo)) AS codigo, Descripcion AS descripcion, UM AS um,
+                           TipoProducto AS tipo_producto, RequiereLote AS req_lote, RequiereSerie AS req_serie,
+                           COALESCE(NULLIF(LTRIM(RTRIM(Division)), ''), 'CONSUMO') AS division,
+                           COALESCE(NULLIF(LTRIM(RTRIM(Categoria)), ''), 'SIN_CATEGORIA') AS categoria,
+                           COALESCE(NULLIF(LTRIM(RTRIM(Proveedor)), ''), 'SIN_PROVEEDOR') AS proveedor
+                      FROM dbo.Articulos WHERE Activo = 1";
+            $params = [];
+            if ($div !== '') {
+                $sql .= " AND (UPPER(LTRIM(RTRIM(Division))) = :d1 OR UPPER(LTRIM(RTRIM(TipoProducto))) = :d2)";
+                $params = [':d1' => $div, ':d2' => $div];
+            }
+            $stmt = $pdo->prepare($sql . " ORDER BY Descripcion");
+            $stmt->execute($params);
+            return $stmt->fetchAll();
+        })(),
 
-    if ($tipo === 'racks') {
-        $bodega = strtoupper(substr(trim((string)($_GET['bodega'] ?? '')), 0, 4));
-        $stmt = $pdo->prepare(
-            "SELECT DISTINCT
-                    UPPER(LTRIM(RTRIM(Rack))) AS Rack,
-                    UPPER(LTRIM(RTRIM(LocalizacionNombre))) AS LocalizacionNombre
-               FROM dbo.Localizaciones
-              WHERE Activa = 1
-                AND UPPER(LTRIM(RTRIM(Bodega))) = :bodega
-              ORDER BY Rack, LocalizacionNombre"
-        );
-        $stmt->execute([':bodega' => $bodega]);
-        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll()]);
-        exit;
-    }
+        'lotes' => (function () use ($pdo) {
+            $ref  = (int)($_GET['idNo_Referencia'] ?? 0);
+            $bod  = strtoupper(substr(trim((string)($_GET['bodega'] ?? '')), 0, 4));
+            $loc  = strtoupper(trim((string)($_GET['ubicacion'] ?? '')));
+            $art  = strtoupper(str_replace(' ', '', trim((string)($_GET['articulo'] ?? ''))));
+            $stmt = $pdo->prepare(
+                "SELECT UPPER(LTRIM(RTRIM(Bodega))) AS bodega, LTRIM(RTRIM(Lote)) AS lote,
+                        UPPER(LTRIM(RTRIM(LocalizacionNombre))) AS localizacion, Cantidad AS cantidad_teorica,
+                        CONVERT(varchar(10), FechaVencimiento, 23) AS fecha_vencimiento
+                   FROM dbo.Ex_Lote
+                  WHERE (idNo_Referencia = :ref OR idNo_Referencia IS NULL)
+                    AND UPPER(REPLACE(LTRIM(RTRIM(Articulo)), ' ', '')) = :art
+                  ORDER BY CASE WHEN :b1 <> '' AND UPPER(LTRIM(RTRIM(Bodega))) = :b2 THEN 0 ELSE 1 END,
+                           CASE WHEN :l1 <> '' AND UPPER(LTRIM(RTRIM(LocalizacionNombre))) = :l2 THEN 0 ELSE 1 END,
+                           FechaVencimiento ASC, Lote ASC"
+            );
+            $stmt->execute([':ref' => $ref, ':art' => $art, ':b1' => $bod, ':b2' => $bod, ':l1' => $loc, ':l2' => $loc]);
+            return $stmt->fetchAll();
+        })(),
 
-    if ($tipo === 'articulos') {
-        $division = strtoupper(trim((string)($_GET['division'] ?? '')));
-        $sql = "SELECT TOP (2000)
-                       LTRIM(RTRIM(Articulo)) AS codigo,
-                       Descripcion AS descripcion,
-                       UM AS um,
-                       TipoProducto AS tipo_producto,
-                       RequiereLote AS req_lote,
-                       RequiereSerie AS req_serie,
-                       COALESCE(NULLIF(LTRIM(RTRIM(Division)), ''), 'CONSUMO') AS division,
-                       COALESCE(NULLIF(LTRIM(RTRIM(Categoria)), ''), 'SIN_CATEGORIA') AS categoria,
-                       COALESCE(NULLIF(LTRIM(RTRIM(Proveedor)), ''), 'SIN_PROVEEDOR') AS proveedor
-                  FROM dbo.Articulos
-                 WHERE Activo = 1";
-        $params = [];
-        if ($division !== '') {
-            $sql .= " AND (UPPER(LTRIM(RTRIM(Division))) = :div1 OR UPPER(LTRIM(RTRIM(TipoProducto))) = :div2)";
-            $params[':div1'] = $division;
-            $params[':div2'] = $division;
-        }
-        $sql .= " ORDER BY Descripcion";
-        $stmt = $pdo->prepare($sql);
-        $stmt->execute($params);
-        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll()]);
-        exit;
-    }
+        'registros' => (function () use ($pdo) {
+            $ref  = (int)($_GET['idNo_Referencia'] ?? 0);
+            $stmt = $pdo->prepare(
+                "SELECT idNo_general, ClientUuid, idNo_Referencia, Bodega, Rack, LocalizacionNombre, Articulo, Lote,
+                        CONVERT(varchar(10), Vence, 23) AS Vence, Cantidad, Conteo, Createby, Nota, EstadoRegistro,
+                        AlertaSerie, DetalleAlertaSerie, SeriesEsperadas, SeriesCapturadas, MotivoAnulacion, FechaHora
+                   FROM dbo.InventarioConteo WHERE idNo_Referencia = :ref ORDER BY idNo_general DESC"
+            );
+            $stmt->execute([':ref' => $ref]);
+            $rows   = $stmt->fetchAll();
+            $series = fetchSeriesPorRef($pdo, $ref);
+            foreach ($rows as &$r) {
+                $r['series'] = $series[(int)$r['idNo_general']] ?? [];
+            }
+            return $rows;
+        })(),
 
-    if ($tipo === 'lotes') {
-        $ref      = (int)($_GET['idNo_Referencia'] ?? 0);
-        $bodega   = strtoupper(substr(trim((string)($_GET['bodega'] ?? '')), 0, 4));
-        $articulo = strtoupper(str_replace(' ', '', trim((string)($_GET['articulo'] ?? ''))));
+        default => jsonOut(400, ['ok' => false, 'error' => 'Tipo de catálogo no soportado.']),
+    };
 
-        $stmt = $pdo->prepare(
-            "SELECT LTRIM(RTRIM(Lote)) AS lote,
-                    UPPER(LTRIM(RTRIM(LocalizacionNombre))) AS localizacion,
-                    Cantidad AS cantidad_teorica,
-                    CONVERT(varchar(10), FechaVencimiento, 23) AS fecha_vencimiento
-               FROM dbo.Ex_Lote
-              WHERE (idNo_Referencia = :ref OR idNo_Referencia IS NULL)
-                AND UPPER(LTRIM(RTRIM(Bodega))) = :bodega
-                AND UPPER(REPLACE(LTRIM(RTRIM(Articulo)), ' ', '')) = :articulo
-              ORDER BY FechaVencimiento ASC, Lote ASC"
-        );
-        $stmt->execute([
-            ':ref'      => $ref,
-            ':bodega'   => $bodega,
-            ':articulo' => $articulo,
-        ]);
-        echo json_encode(['ok' => true, 'data' => $stmt->fetchAll()]);
-        exit;
-    }
-
-    if ($tipo === 'registros') {
-        $ref = (int)($_GET['idNo_Referencia'] ?? 0);
-        $stmt = $pdo->prepare(
-            "SELECT ic.idNo_general, ic.ClientUuid, ic.idNo_Referencia, ic.Bodega, ic.Rack,
-                    ic.LocalizacionNombre, ic.Articulo, ic.Lote,
-                    CONVERT(varchar(10), ic.Vence, 23) AS Vence,
-                    ic.Cantidad, ic.Conteo, ic.Createby, ic.Nota, ic.EstadoRegistro,
-                    ic.AlertaSerie, ic.DetalleAlertaSerie, ic.SeriesEsperadas, ic.SeriesCapturadas,
-                    ic.MotivoAnulacion, ic.FechaHora
-               FROM dbo.InventarioConteo ic
-              WHERE ic.idNo_Referencia = :ref
-              ORDER BY ic.idNo_general DESC"
-        );
-        $stmt->execute([':ref' => $ref]);
-        $rows = $stmt->fetchAll();
-
-        $stmtSeries = $pdo->prepare(
-            "SELECT idNo_general, SerieNumero
-               FROM dbo.InventarioConteoSerie
-              WHERE EstadoSerie = 'ACTIVO'
-                AND idNo_general IN (
-                    SELECT idNo_general FROM dbo.InventarioConteo WHERE idNo_Referencia = :ref
-                )"
-        );
-        $stmtSeries->execute([':ref' => $ref]);
-        $seriesPorId = [];
-        foreach ($stmtSeries->fetchAll() as $s) {
-            $seriesPorId[(int)$s['idNo_general']][] = $s['SerieNumero'];
-        }
-        foreach ($rows as &$r) {
-            $r['series'] = $seriesPorId[(int)$r['idNo_general']] ?? [];
-        }
-
-        echo json_encode(['ok' => true, 'data' => $rows]);
-        exit;
-    }
-
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'Tipo de catálogo no soportado.']);
+    jsonOut(200, ['ok' => true, 'data' => $data]);
 } catch (Throwable $e) {
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+    jsonOut(500, ['ok' => false, 'error' => $e->getMessage()]);
 }

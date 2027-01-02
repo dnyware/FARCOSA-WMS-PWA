@@ -103,6 +103,16 @@ switch ($route) {
         require __DIR__ . '/../src/Views/layout.php';
         break;
 
+    case 'conteo_resultados':
+        Auth::requireLogin();
+        $title = 'Resultados de Toma Física — FARCOSA WMS';
+        ob_start();
+        require __DIR__ . '/../src/Views/conteo_resultados.php';
+        $contenido = ob_get_clean();
+        $content = $contenido;
+        require __DIR__ . '/../src/Views/layout.php';
+        break;
+
     case 'conteo_boleta':
         Auth::requireLogin();
         $title = 'Boleta de Conteo Físico — FARCOSA WMS';
@@ -126,6 +136,28 @@ switch ($route) {
         }
         break;
 
+        case 'conteo_acta':
+        Auth::requireLogin();
+        $title = 'Acta de Levantamiento Físico — FARCOSA WMS';
+        $actaView = __DIR__ . '/../src/Views/conteo_acta.php';
+        if (is_file($actaView)) {
+            require $actaView;
+        } else {
+            ob_start();
+            ?>
+            <div class="wms-card p-4">
+              <h4 class="fw-bold mb-1">Acta de Levantamiento Físico en preparación</h4>
+              <div class="text-muted small mb-3">
+                La vista imprimible <code>src/Views/conteo_acta.php</code> aún no está creada.
+              </div>
+              <a href="/?r=conteo" class="btn btn-primary btn-sm">Volver al Monitor de Conteo</a>
+            </div>
+            <?php
+            $contenido = ob_get_clean();
+            $content = $contenido;
+            require __DIR__ . '/../src/Views/layout.php';
+        }
+        break;
     case 'dashboard':
     case 'home':
         Auth::requireLogin();

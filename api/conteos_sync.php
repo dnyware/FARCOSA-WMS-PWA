@@ -1,40 +1,14 @@
 <?php
 declare(strict_types=1);
 
-header('Content-Type: application/json; charset=utf-8');
+require_once __DIR__ . '/_bootstrap.php';
+api_require_method('POST');
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    echo json_encode(['ok' => false, 'error' => 'Método no permitido. Use POST.']);
-    exit;
-}
+$pdo = db();
 
-$serverName = getenv('DB_HOST') ?: '127.0.0.1';
-$database   = getenv('DB_NAME') ?: 'WMSApp_FARCOSA';
-$username   = getenv('DB_USER') ?: 'sa';
-$password   = getenv('DB_PASS') ?: 'Farcosa1.*';
-
-try {
-    $pdo = new PDO(
-        "sqlsrv:Server={$serverName};Database={$database};TrustServerCertificate=true",
-        $username,
-        $password,
-        [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]
-    );
-} catch (Throwable $e) {
-    http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'Error de conexión a SQL Server.']);
-    exit;
-}
-
-$payload = json_decode(file_get_contents('php://input') ?: '', true);
-if (!is_array($payload) || !isset($payload['registros']) || !is_array($payload['registros'])) {
-    http_response_code(400);
-    echo json_encode(['ok' => false, 'error' => 'Payload inválido.']);
-    exit;
+$payload = api_body_json();
+if (!isset($payload['registros']) || !is_array($payload['registros'])) {
+    api_json(400, ['ok' => false, 'error' => 'Payload inválido.']);
 }
 
 $stmtBuscarUuid = $pdo->prepare(
@@ -101,11 +75,11 @@ $stmtAnular = $pdo->prepare(
         @MotivoAnulacion = :motivo'
 );
 
-$insertados = 0;
+$insertados   = 0;
 $actualizados = 0;
-$anulados = 0;
-$omitidos = 0;
-$errores = [];
+$anulados     = 0;
+$omitidos     = 0;
+$errores      = [];
 
 foreach ($payload['registros'] as $idx => $reg) {
     $uuid = trim((string)($reg['clientUuid'] ?? ''));
@@ -144,14 +118,14 @@ foreach ($payload['registros'] as $idx => $reg) {
             $seriesInput = array_slice($seriesInput, 0, $seriesEsp);
         }
 
-        $nota = trim((string)($reg['nota'] ?? ''));
-        $alertaSerie = 0;
+        $nota          = trim((string)($reg['nota'] ?? ''));
+        $alertaSerie   = 0;
         $detalleAlerta = null;
         if ($reqSerie && count($seriesInput) < $seriesEsp) {
-            $faltantes = $seriesEsp - count($seriesInput);
-            $alertaSerie = 1;
+            $faltantes     = $seriesEsp - count($seriesInput);
+            $alertaSerie   = 1;
             $detalleAlerta = "Faltan {$faltantes} serie(s) de {$seriesEsp} esperadas.";
-            $avisoNota = "[ALERTA SERIE: {$detalleAlerta}]";
+            $avisoNota     = "[ALERTA SERIE: {$detalleAlerta}]";
             if (!str_contains($nota, $avisoNota)) {
                 $nota = trim($nota . ' ' . $avisoNota);
             }
@@ -279,7 +253,7 @@ foreach ($payload['registros'] as $idx => $reg) {
     }
 }
 
-echo json_encode([
+api_json(200, [
     'ok'           => count($errores) === 0,
     'insertados'   => $insertados,
     'actualizados' => $actualizados,

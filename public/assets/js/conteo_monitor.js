@@ -65,6 +65,16 @@ const ICON_COLUMNS_SVG = `
   </svg>
 `;
 
+const ICON_REPORT_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9 17v-6"></path>
+    <path d="M12 17v-4"></path>
+    <path d="M15 17v-8"></path>
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+    <polyline points="14 2 14 8 20 8"></polyline>
+  </svg>
+`;
+
 async function fetchJsonSafe(url, options = undefined) {
   const res = await fetch(url, options);
   const text = await res.text();
@@ -85,7 +95,7 @@ async function fetchJsonSafe(url, options = undefined) {
 const API = {
   registros: (params) => fetchJsonSafe(`/api/conteo_registros.php?${new URLSearchParams(params)}`),
   guardar: (payload) =>
-    fetchJsonSafe('/api/conteo_editar.php', {
+    fetchJsonSafe('/api/conteo_editar_wms.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -120,6 +130,7 @@ function saveVisibleColumns(map) {
 
 const stateMonitor = {
   plantilla: 0,
+  plantillaEstado: '',
   bodega: '',
   usuario: '',
   rack: '',
@@ -166,6 +177,94 @@ function truncateText(val, maxChars = DESC_MAX_CHARS) {
 
 function getActiveColumns() {
   return COLUMN_DEFS.filter((c) => Boolean(stateMonitor.visibleCols[c.key]));
+}
+
+function resolverEstadoPlantilla(meta = {}) {
+  const desdeMeta = String(meta?.Estado ?? meta?.estado ?? '').trim().toUpperCase();
+  if (desdeMeta) return desdeMeta;
+  const sel = document.getElementById('fPlantilla');
+  const txt = sel?.selectedOptions?.[0]?.textContent || '';
+  const match = txt.match(/\[([^\]]+)\]\s*$/);
+  return match ? match[1].trim().toUpperCase() : '';
+}
+
+function esPlantillaEditable() {
+  const est = String(stateMonitor.plantillaEstado || '').trim().toUpperCase();
+  if (!est) return true;
+  return est === 'P' || est === 'A';
+}
+
+function calcularMetricasFila(d) {
+  const estado = String(d.Estado || 'ACTIVO').toUpperCase();
+  const cantidad = Number(d.Cantidad ?? 0);
+  const teorico = Number(d.TeoricoUnd ?? 0);
+
+  if (estado === 'ANULADO') {
+    return {
+      cantidad,
+      teorico,
+      difUnd: 0,
+      difUsd: 0,
+      esGanador: false,
+      fisicoValido: null,
+      estadoCruce: ''
+    };
+  }
+
+  const difUnd = cantidad - teorico;
+  const difCon = Number(d.DifCostoUSD ?? 0);
+  const fisVal = d.FisicoValido !== undefined && d.FisicoValido !== null ? Number(d.FisicoValido) : cantidad;
+  const difConUnd = fisVal - teorico;
+
+  let difUsd = 0;
+  if (Math.abs(difConUnd) > 1e-9) {
+    const costoUnit = difCon / difConUnd;
+    difUsd = difUnd * costoUnit;
+  } else if (Math.abs(difUnd) < 1e-9) {
+    difUsd = 0;
+  } else {
+    difUsd = difCon;
+  }
+
+  const esGanador = d.EsRegistroValido === undefined || d.EsRegistroValido === null
+    ? true
+    : Number(d.EsRegistroValido) === 1;
+
+  return {
+    cantidad,
+    teorico,
+    difUnd,
+    difUsd,
+    esGanador,
+    fisicoValido: fisVal,
+    estadoCruce: String(d.EstadoCruce || '').toUpperCase()
+  };
+}
+
+function asegurarBotonResultados() {
+  const btn = document.getElementById('btnResultados');
+  if (btn) {
+    if (!btn.dataset.iconApplied) {
+      btn.innerHTML = `${ICON_REPORT_SVG} <span>Resultados</span>`;
+      btn.title = 'Ver Resultados (Por Bodega, Por Proveedor, Detallado)';
+      btn.dataset.iconApplied = '1';
+    }
+    btn.onclick = () => abrirResultados();
+    return;
+  }
+
+  const anchor = document.getElementById('btnBoleta') || document.getElementById('btnExportCsv');
+  if (!anchor?.parentElement) return;
+
+  const created = document.createElement('button');
+  created.id = 'btnResultados';
+  created.type = 'button';
+  created.className = 'btn-outline';
+  created.title = 'Ver Resultados (Por Bodega, Por Proveedor, Detallado)';
+  created.setAttribute('aria-label', 'Ver Resultados');
+  created.innerHTML = `${ICON_REPORT_SVG} <span>Resultados</span>`;
+  created.onclick = () => abrirResultados();
+  anchor.insertAdjacentElement('afterend', created);
 }
 
 export async function initConteoMonitor(containerId = 'conteo-monitor-app', opts = {}) {
@@ -236,7 +335,9 @@ export async function initConteoMonitor(containerId = 'conteo-monitor-app', opts
 
   document.getElementById('btnRefrescar')?.addEventListener('click', () => cargarRegistros());
   document.getElementById('btnExportCsv')?.addEventListener('click', () => exportarCsvBodega());
-  document.getElementById('btnBoleta')?.addEventListener('click', abrirBoletaImprimible);
+  document.getElementById('btnBoleta')?.addEventListener('click', abrirActaImprimible);
+  document.getElementById('btnPrint')?.addEventListener('click', abrirActaImprimible);
+  asegurarBotonResultados();
 
   host.innerHTML = '';
   await cargarRegistros();
@@ -473,6 +574,7 @@ async function cargarRegistros() {
   const plantillaResuelta = Number(data.meta?.idNo_Referencia || f.plantilla || 0);
   stateMonitor.plantilla = plantillaResuelta;
   poblarCatalogos(data.catalogos || {}, plantillaResuelta);
+  stateMonitor.plantillaEstado = resolverEstadoPlantilla(data.meta || {});
 
   renderMeta(data.meta || {});
   renderKpis(data.kpis || {});
@@ -490,6 +592,8 @@ function renderTablaFiltrada() {
   const colSpan = cols.length + 1;
   const cf = stateMonitor.colFilters;
   const qUpper = String(stateMonitor.q || '').trim().toUpperCase();
+  const plantillaEditable = esPlantillaEditable();
+  const bloqueoTitle = escapeHtml(`Plantilla cerrada o histórica (${stateMonitor.plantillaEstado || 'C'})`);
 
   const filtradas = stateMonitor.rowsCache.filter((r) => {
     const noReg = String(r.NoReg ?? '');
@@ -539,19 +643,19 @@ function renderTablaFiltrada() {
       const noReg = Number(d.NoReg || 0);
       const bru = `${d.Bodega || ''}-${d.Rack || 'SIN_RACK'}-${d.Ubicacion || ''}`;
       const ronda = `C${Number(d.Conteo || 1)}`;
-      const estado = String(d.Estado || 'ACTIVO');
-      const dif = Number(d.DifUnd || 0);
+      const estado = String(d.Estado || 'ACTIVO').toUpperCase();
       const payload = encodeURIComponent(JSON.stringify(d));
       const seriesTxt = String(d.SeriesTexto || (Array.isArray(d.series) ? d.series.join(', ') : ''));
       const descCorta = truncateText(d.Descripcion || '', DESC_MAX_CHARS);
+      const m = calcularMetricasFila(d);
 
       const difBadge =
         estado === 'ANULADO'
           ? '<span class="muted">—</span>'
-          : dif > 0
-            ? `<span class="badge ok">+${fmtNum(dif)}</span>`
-            : dif < 0
-              ? `<span class="badge danger">${fmtNum(dif)}</span>`
+          : m.difUnd > 0
+            ? `<span class="badge ok">+${fmtNum(m.difUnd)}</span>`
+            : m.difUnd < 0
+              ? `<span class="badge danger">${fmtNum(m.difUnd)}</span>`
               : '<span class="badge">0</span>';
 
       const cellsHtml = cols
@@ -575,15 +679,25 @@ function renderTablaFiltrada() {
             case 'ronda':
               return `<td class="col-ronda">${ronda}</td>`;
             case 'teorico':
-              return `<td class="col-teorico">${fmtNum(d.TeoricoUnd)}</td>`;
-            case 'fisico':
-              return `<td class="col-fisico"><strong>${fmtNum(d.Cantidad)}</strong></td>`;
+              return `<td class="col-teorico">${fmtNum(m.teorico)}</td>`;
+            case 'fisico': {
+              const badgeVal =
+                estado !== 'ANULADO' && !m.esGanador && m.fisicoValido !== null
+                  ? ` <span class="badge" title="Valor consolidado vigente para KPI">Val: ${fmtNum(m.fisicoValido)}</span>`
+                  : '';
+              return `<td class="col-fisico"><strong>${fmtNum(m.cantidad)}</strong>${badgeVal}</td>`;
+            }
             case 'difund':
               return `<td class="col-difund">${difBadge}</td>`;
             case 'difusd':
-              return `<td class="col-difusd">$${fmtUsd(d.DifCostoUSD)}</td>`;
-            case 'estado':
-              return `<td class="col-estado">${escapeHtml(estado)}</td>`;
+              return `<td class="col-difusd">$${fmtUsd(m.difUsd)}</td>`;
+            case 'estado': {
+              const cruceBadge =
+                estado !== 'ANULADO' && m.estadoCruce && m.estadoCruce !== 'RONDA_UNICA'
+                  ? ` <span class="badge">${escapeHtml(m.estadoCruce)}</span>`
+                  : '';
+              return `<td class="col-estado">${escapeHtml(estado)}${cruceBadge}</td>`;
+            }
             case 'lote':
               return `<td class="col-lote">${escapeHtml(d.Lote || 'ND')}</td>`;
             case 'serie':
@@ -596,16 +710,20 @@ function renderTablaFiltrada() {
         })
         .join('');
 
+      const accionesHtml =
+        estado === 'ANULADO'
+          ? '<span class="muted">Anulado</span>'
+          : plantillaEditable
+            ? `<button class="btn-icon-action edit" type="button" data-edit="${payload}" title="Editar registro" aria-label="Editar registro">${ICON_EDIT_SVG}</button>
+               <button class="btn-icon-action void" type="button" data-void="${noReg}" title="Anular registro" aria-label="Anular registro">${ICON_ANULAR_SVG}</button>`
+            : `<button class="btn-icon-action edit" type="button" disabled aria-disabled="true" title="${bloqueoTitle}" aria-label="${bloqueoTitle}">${ICON_EDIT_SVG}</button>
+               <button class="btn-icon-action void" type="button" disabled aria-disabled="true" title="${bloqueoTitle}" aria-label="${bloqueoTitle}">${ICON_ANULAR_SVG}</button>`;
+
       return `
         <tr class="${estado === 'ANULADO' ? 'row-void' : ''}">
           ${cellsHtml}
           <td class="col-acciones">
-            ${
-              estado !== 'ANULADO'
-                ? `<button class="btn-icon-action edit" type="button" data-edit="${payload}" title="Editar registro" aria-label="Editar registro">${ICON_EDIT_SVG}</button>
-                   <button class="btn-icon-action void" type="button" data-void="${noReg}" title="Anular registro" aria-label="Anular registro">${ICON_ANULAR_SVG}</button>`
-                : '<span class="muted">Anulado</span>'
-            }
+            ${accionesHtml}
           </td>
         </tr>
       `;
@@ -701,6 +819,11 @@ function obtenerLotesContexto(d) {
 }
 
 function abrirAnularModal(noReg) {
+  if (!esPlantillaEditable()) {
+    alert(`Plantilla #${stateMonitor.plantilla} en estado '${stateMonitor.plantillaEstado || 'C'}': cerrada o histórica, no se permite editar ni anular.`);
+    return;
+  }
+
   const drawer = document.getElementById('editorDrawer');
   if (!drawer) return;
   drawer.classList.remove('hidden');
@@ -738,6 +861,11 @@ function abrirAnularModal(noReg) {
 }
 
 function abrirEditor(d) {
+  if (!esPlantillaEditable()) {
+    alert(`Plantilla #${stateMonitor.plantilla} en estado '${stateMonitor.plantillaEstado || 'C'}': cerrada o histórica, no se permite editar ni anular.`);
+    return;
+  }
+
   const drawer = document.getElementById('editorDrawer');
   if (!drawer) return;
 
@@ -931,9 +1059,10 @@ function abrirEditor(d) {
 function renderMeta(meta) {
   const el = document.getElementById('monitorMeta');
   if (!el) return;
-  const serieTxt = meta.track_series ? 'Series: ACTIVO' : 'Series: OMITIDO (Consumo)';
-  const venceTxt = meta.track_vence ? 'Vence: VALIDADO' : 'Vence: NO BLOQUEANTE';
-  el.textContent = `#${Number(meta.idNo_Referencia || 0)} · ${meta.descripcion || 'Plantilla'} · División ${meta.division || 'CONSUMO'} · ${serieTxt} · ${venceTxt}`;
+  const est = stateMonitor.plantillaEstado;
+  const sufijoEstado = est ? ` [${est}]` : '';
+  const soloLectura = !esPlantillaEditable() ? ' · Solo lectura' : '';
+  el.textContent = `#${Number(meta.idNo_Referencia || 0)} · ${meta.descripcion || 'Plantilla'} · División ${meta.division || 'CONSUMO'}${sufijoEstado}${soloLectura}`;
 }
 
 function renderKpis(k) {
@@ -986,12 +1115,26 @@ function exportarCsvBodega(bodegaForzada = '') {
   window.open(`/api/conteo_export_softland.php?${qs.toString()}`, '_blank');
 }
 
-function abrirBoletaImprimible() {
+function abrirActaImprimible() {
   const f = leerFiltros();
   const qs = new URLSearchParams({
-    r: 'conteo_boleta',
-    plantilla: String(f.plantilla),
-    bodega: f.bodega || ''
+    r: 'conteo_acta',
+    plantilla: String(f.plantilla || ''),
+    bodega: f.bodega || '',
+    usuario: f.usuario || '',
+    rack: f.rack || '',
+    q: f.q || ''
   });
   window.open(`/?${qs.toString()}`, '_blank');
+}
+
+function abrirResultados() {
+  const f = leerFiltros();
+  const qs = new URLSearchParams({
+    r: 'conteo_resultados',
+    plantilla: String(f.plantilla || ''),
+    bodega: f.bodega || '',
+    q: f.q || ''
+  });
+  window.location.href = `/?${qs.toString()}`;
 }

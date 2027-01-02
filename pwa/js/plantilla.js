@@ -1,4 +1,5 @@
 import { apiListarBodegas, apiListarPlantillas, apiListarRacks, apiListarUbicaciones } from './api.js';
+import { recargarCatalogoArticulos } from './conteo.js';
 import { state } from './state.js';
 
 let callbacks = { onAceptar: null, onContextoChange: null };
@@ -51,7 +52,7 @@ export function getContextoPlantilla() {
   const bodega = norm(document.getElementById('selBodega')?.value || state.contexto?.bodega || '');
   const rack = norm(document.getElementById('selRack')?.value || state.contexto?.rack || '');
   const conteo = Number(document.getElementById('selConteo')?.value || state.contexto?.conteo || 1);
-  const usuario = norm(state.sesion?.usuario || document.getElementById('txtUsuarioCtx')?.value || 'DHERNANDEZ');
+  const usuario = norm(state.sesion?.usuario || document.getElementById('txtUsuarioCtx')?.value || 'USUARIO');
 
   return {
     idNo_Referencia: idRef,
@@ -205,7 +206,7 @@ async function cargarBodegasPorPlantilla() {
 
   if (!bodegas.length && Array.isArray(state.bodegas)) {
     bodegas = division
-      ? state.bodegas.filter((b) => !b?.division && !b?.Division || norm(b?.division ?? b?.Division) === division)
+      ? state.bodegas.filter((b) => (!b?.division && !b?.Division) || norm(b?.division ?? b?.Division) === division)
       : state.bodegas;
   }
 
@@ -231,13 +232,14 @@ async function cargarBodegasPorPlantilla() {
   }
 
   await cargarRacksPorBodega();
+  await recargarCatalogoArticulos(division, true);
 }
 
 export async function cargarPlantillas() {
   const selPlantilla = document.getElementById('selPlantilla');
   const txtUsuario = document.getElementById('txtUsuarioCtx');
   if (txtUsuario) {
-    txtUsuario.value = norm(state.sesion?.usuario || 'DHERNANDEZ');
+    txtUsuario.value = norm(state.sesion?.usuario || 'usuario');
   }
 
   let plantillas = [];
@@ -279,17 +281,22 @@ export async function cargarPlantillas() {
   actualizarHeaderConteo();
 }
 
-function aceptarContexto() {
+async function aceptarContexto() {
   const ctx = getContextoPlantilla();
   if (!ctx.idNo_Referencia || !ctx.bodega) {
     alert('Selecciona una plantilla y una bodega válidas.');
     return;
   }
 
+  const divisionCambio = norm(state.contexto?.division) !== norm(ctx.division);
   state.contexto = {
     ...(state.contexto || {}),
     ...ctx
   };
+
+  if (divisionCambio) {
+    await recargarCatalogoArticulos(ctx.division, true);
+  }
 
   actualizarHeaderConteo();
   if (callbacks.onContextoChange) callbacks.onContextoChange(ctx);

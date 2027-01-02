@@ -1,14 +1,10 @@
 import { PWA_CONFIG } from './config.js';
-import { state } from './state.js';
 
 async function requestJson(url, options = {}) {
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {})
   };
-  if (state.sesion?.token) {
-    headers.Authorization = `Bearer ${state.sesion.token}`;
-  }
 
   const resp = await fetch(url, {
     ...options,

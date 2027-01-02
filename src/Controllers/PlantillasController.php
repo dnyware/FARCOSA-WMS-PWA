@@ -81,6 +81,15 @@ final class PlantillasController
         return (float) $clean;
     }
 
+    private static function parseNullableDecimal(string $raw): ?float
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+        return self::parseDecimal($trimmed);
+    }
+
     private static function canImportPlantillas(): bool
     {
         return Auth::can('PLANTILLAS.IMPORTAR') || Auth::can('PLANTILLAS.CREAR');
@@ -113,7 +122,9 @@ final class PlantillasController
         $pdo = db();
         $flashOk = null;
         $flashErr = null;
-        $estadosValidos = ['A', 'P', 'C'];
+        $estadosValidos    = ['A', 'P', 'C'];
+        $tiposValidos      = ['A', 'C']; // A: Anual, C: Cíclico
+        $divisionesValidas = ['FARMACO', 'CONSUMO'];
 
         // Exportaciones CSV por plantilla (solo encabezados si no hay registros)
         if (isset($_GET['export'])) {
@@ -206,8 +217,9 @@ final class PlantillasController
                         $modoEdicion = (string) ($_POST['ModoEdicion'] ?? '0') === '1';
                         $idRef       = (int) ($_POST['idNo_Referencia'] ?? 0);
                         $descripcion = trim((string) ($_POST['Descripcion'] ?? ''));
-                        $tipo        = strtoupper(self::strSub(trim((string) ($_POST['Tipo'] ?? 'C')), 0, 1));
-                        $estado      = strtoupper(self::strSub(trim((string) ($_POST['Estado'] ?? 'A')), 0, 1));
+                        $tipo        = strtoupper(self::strSub(trim((string) ($_POST['Tipo'] ?? '')), 0, 1));
+                        $division    = strtoupper(trim((string) ($_POST['Division'] ?? '')));
+                        $estado      = strtoupper(self::strSub(trim((string) ($_POST['Estado'] ?? 'P')), 0, 1));
                         $fechaInicio = self::normalizeDate((string) ($_POST['FechaInicio'] ?? ''));
                         $fechaFinal  = self::normalizeDate((string) ($_POST['FechaFinal'] ?? ''));
                         $notaRaw     = trim((string) ($_POST['Nota'] ?? ''));
@@ -215,8 +227,10 @@ final class PlantillasController
 
                         if ($descripcion === '' || self::strLen($descripcion) > 60) {
                             $flashErr = 'La descripción es obligatoria (máx. 60 caracteres).';
-                        } elseif ($tipo === '') {
-                            $flashErr = 'El tipo (1 carácter) es obligatorio.';
+                        } elseif (!in_array($tipo, $tiposValidos, true)) {
+                            $flashErr = 'Tipo no válido. Valores permitidos: A (Anual) o C (Cíclico).';
+                        } elseif (!in_array($division, $divisionesValidas, true)) {
+                            $flashErr = 'División no válida. Valores permitidos: FARMACO o CONSUMO.';
                         } elseif (!in_array($estado, $estadosValidos, true)) {
                             $flashErr = 'Estado no válido. Valores permitidos: A, P o C.';
                         } elseif ($fechaInicio === null || $fechaFinal === null) {
@@ -229,6 +243,7 @@ final class PlantillasController
                                     UPDATE dbo.PlantillaReferencia
                                     SET Descripcion = :desc,
                                         Tipo = :tipo,
+                                        Division = :division,
                                         Estado = :estado,
                                         FechaInicio = :fini,
                                         FechaFinal = :ffin,
@@ -236,29 +251,31 @@ final class PlantillasController
                                     WHERE idNo_Referencia = :id
                                 ");
                                 $stmt->execute([
-                                    ':desc'   => $descripcion,
-                                    ':tipo'   => $tipo,
-                                    ':estado' => $estado,
-                                    ':fini'   => $fechaInicio,
-                                    ':ffin'   => $fechaFinal,
-                                    ':nota'   => $nota,
-                                    ':id'     => $idRef,
+                                    ':desc'     => $descripcion,
+                                    ':tipo'     => $tipo,
+                                    ':division' => $division,
+                                    ':estado'   => $estado,
+                                    ':fini'     => $fechaInicio,
+                                    ':ffin'     => $fechaFinal,
+                                    ':nota'     => $nota,
+                                    ':id'       => $idRef,
                                 ]);
                                 $flashOk = "Plantilla #{$idRef} actualizada correctamente.";
                             } else {
                                 $stmt = $pdo->prepare("
                                     INSERT INTO dbo.PlantillaReferencia
-                                        (Descripcion, Tipo, Estado, FechaInicio, FechaFinal, Nota)
+                                        (Descripcion, Tipo, Division, Estado, FechaInicio, FechaFinal, Nota)
                                     VALUES
-                                        (:desc, :tipo, :estado, :fini, :ffin, :nota)
+                                        (:desc, :tipo, :division, :estado, :fini, :ffin, :nota)
                                 ");
                                 $stmt->execute([
-                                    ':desc'   => $descripcion,
-                                    ':tipo'   => $tipo,
-                                    ':estado' => $estado,
-                                    ':fini'   => $fechaInicio,
-                                    ':ffin'   => $fechaFinal,
-                                    ':nota'   => $nota,
+                                    ':desc'     => $descripcion,
+                                    ':tipo'     => $tipo,
+                                    ':division' => $division,
+                                    ':estado'   => $estado,
+                                    ':fini'     => $fechaInicio,
+                                    ':ffin'     => $fechaFinal,
+                                    ':nota'     => $nota,
                                 ]);
                                 $flashOk = 'Plantilla de referencia registrada correctamente.';
                             }
@@ -287,10 +304,23 @@ final class PlantillasController
                             $monedaDefault = 'NIO';
                         }
 
-                        $chkRef = $pdo->prepare("SELECT 1 FROM dbo.PlantillaReferencia WHERE idNo_Referencia = :id");
+                        $tasaCambio = PlantillaCostoService::normalizarTasaCambio($_POST['tasa_cambio'] ?? null);
+
+                        $chkRef = $pdo->prepare("
+                            SELECT UPPER(LTRIM(RTRIM(COALESCE(Estado, ''))))   AS Estado,
+                                   UPPER(LTRIM(RTRIM(COALESCE(Division, '')))) AS Division
+                            FROM dbo.PlantillaReferencia
+                            WHERE idNo_Referencia = :id
+                        ");
                         $chkRef->execute([':id' => $idRef]);
-                        if ($idRef <= 0 || $chkRef->fetchColumn() === false) {
+                        $refRow = $chkRef->fetch(PDO::FETCH_ASSOC);
+
+                        if ($idRef <= 0 || !$refRow) {
                             $flashErr = 'Selecciona una plantilla válida antes de importar el CSV.';
+                        } elseif ((string) ($refRow['Estado'] ?? '') === 'C') {
+                            $flashErr = "La plantilla #{$idRef} está CERRADA (C) y no permite cargas masivas.";
+                        } elseif (!in_array((string) ($refRow['Division'] ?? ''), $divisionesValidas, true)) {
+                            $flashErr = "La plantilla #{$idRef} no tiene una División válida (FARMACO o CONSUMO).";
                         } else {
                             $file = $_FILES['archivo_csv_costos'] ?? null;
                             if (!is_array($file) || (int) ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
@@ -306,20 +336,24 @@ final class PlantillasController
                                     $omitidas = 0;
 
                                     $stmtUpd = $pdo->prepare("
-                                        UPDATE dbo.PlantillaExistenciaCosto
-                                        SET Descripcion = COALESCE(:desc, Descripcion),
-                                            Cantidad = :cant,
-                                            CostoUnitario = :cu,
-                                            CostoTotal = :ct,
-                                            CostoUnitarioLocal = :cul,
-                                            CostoTotalLocal = :ctl,
-                                            CostoUnitarioDolar = :cud,
-                                            CostoTotalDolar = :ctd,
-                                            ActualizadoEn = SYSUTCDATETIME()
-                                        WHERE idNo_Referencia = :ref
-                                          AND Bodega = :bod
-                                          AND Articulo = :art
-                                          AND Moneda = :mon
+                                        UPDATE pec
+                                           SET pec.Descripcion = COALESCE(:desc, pec.Descripcion),
+                                               pec.Cantidad = :cant,
+                                               pec.CostoUnitario = :cu,
+                                               pec.CostoTotal = :ct,
+                                               pec.CostoUnitarioLocal = :cul,
+                                               pec.CostoTotalLocal = :ctl,
+                                               pec.CostoUnitarioDolar = :cud,
+                                               pec.CostoTotalDolar = :ctd,
+                                               pec.ActualizadoEn = SYSUTCDATETIME()
+                                          FROM dbo.PlantillaExistenciaCosto pec
+                                         INNER JOIN dbo.PlantillaReferencia pr
+                                                 ON pr.idNo_Referencia = pec.idNo_Referencia
+                                         WHERE pec.idNo_Referencia = :ref
+                                           AND UPPER(LTRIM(RTRIM(COALESCE(pr.Estado, '')))) <> 'C'
+                                           AND pec.Bodega = :bod
+                                           AND pec.Articulo = :art
+                                           AND pec.Moneda = :mon
                                     ");
 
                                     $stmtIns = $pdo->prepare("
@@ -357,28 +391,31 @@ final class PlantillasController
 
                                             $cant = self::parseDecimal((string) ($cols[3] ?? '0'));
                                             $cu   = self::parseDecimal((string) ($cols[4] ?? '0'));
-                                            $ctRaw = trim((string) ($cols[5] ?? ''));
-                                            $ct   = $ctRaw !== '' ? self::parseDecimal($ctRaw) : round($cant * $cu, 4);
+                                            $ct   = self::parseNullableDecimal((string) ($cols[5] ?? ''));
                                             $monRaw = strtoupper(self::strSub(trim((string) ($cols[6] ?? '')), 0, 3));
                                             $mon  = $monRaw !== '' ? $monRaw : $monedaDefault;
 
-                                            $cul = isset($cols[7]) && trim((string) $cols[7]) !== ''
-                                                ? self::parseDecimal((string) $cols[7])
-                                                : (in_array($mon, ['NIO', 'C$', 'COR'], true) ? $cu : 0.0);
-                                            $ctl = isset($cols[8]) && trim((string) $cols[8]) !== ''
-                                                ? self::parseDecimal((string) $cols[8])
-                                                : round($cant * $cul, 4);
-                                            $cud = isset($cols[9]) && trim((string) $cols[9]) !== ''
-                                                ? self::parseDecimal((string) $cols[9])
-                                                : (in_array($mon, ['USD', 'US$'], true) ? $cu : 0.0);
-                                            $ctd = isset($cols[10]) && trim((string) $cols[10]) !== ''
-                                                ? self::parseDecimal((string) $cols[10])
-                                                : round($cant * $cud, 4);
+                                            $culCsv = isset($cols[7]) ? self::parseNullableDecimal((string) $cols[7]) : null;
+                                            $ctlCsv = isset($cols[8]) ? self::parseNullableDecimal((string) $cols[8]) : null;
+                                            $cudCsv = isset($cols[9]) ? self::parseNullableDecimal((string) $cols[9]) : null;
+                                            $ctdCsv = isset($cols[10]) ? self::parseNullableDecimal((string) $cols[10]) : null;
 
                                             if ($bod === '' || $art === '') {
                                                 $omitidas++;
                                                 continue;
                                             }
+
+                                            $calc = PlantillaCostoService::calcularCostosConvertidos(
+                                                $mon,
+                                                $cant,
+                                                $cu,
+                                                $ct,
+                                                $tasaCambio,
+                                                $culCsv,
+                                                $ctlCsv,
+                                                $cudCsv,
+                                                $ctdCsv
+                                            );
 
                                             $paramsRow = [
                                                 ':ref'  => $idRef,
@@ -386,13 +423,13 @@ final class PlantillasController
                                                 ':art'  => $art,
                                                 ':desc' => $desc,
                                                 ':cant' => $cant,
-                                                ':cu'   => $cu,
-                                                ':ct'   => $ct,
-                                                ':mon'  => $mon,
-                                                ':cul'  => $cul,
-                                                ':ctl'  => $ctl,
-                                                ':cud'  => $cud,
-                                                ':ctd'  => $ctd,
+                                                ':cu'   => $calc['costo_unitario'],
+                                                ':ct'   => $calc['costo_total'],
+                                                ':mon'  => $calc['moneda'],
+                                                ':cul'  => $calc['costo_unitario_local'],
+                                                ':ctl'  => $calc['costo_total_local'],
+                                                ':cud'  => $calc['costo_unitario_dolar'],
+                                                ':ctd'  => $calc['costo_total_dolar'],
                                             ];
 
                                             $stmtUpd->execute($paramsRow);
@@ -402,7 +439,7 @@ final class PlantillasController
                                             $procesadas++;
                                         }
                                         $pdo->commit();
-                                        $flashOk = "Plantilla #{$idRef} (Costos): {$procesadas} registros cargados/actualizados, {$omitidas} omitidos.";
+                                        $flashOk = "Plantilla #{$idRef} (Costos, TC {$tasaCambio}): {$procesadas} registros cargados/actualizados, {$omitidas} omitidos.";
                                     } catch (Throwable $txEx) {
                                         $pdo->rollBack();
                                         $flashErr = 'Error en carga masiva: ' . $txEx->getMessage();
@@ -450,9 +487,17 @@ final class PlantillasController
             }
         }
 
-        $filtroBuscar = trim((string) ($_GET['q'] ?? ''));
-        $filtroTipo   = strtoupper(self::strSub(trim((string) ($_GET['tipo'] ?? '')), 0, 1));
-        $filtroEstado = strtoupper(self::strSub(trim((string) ($_GET['estado'] ?? '')), 0, 1));
+        $filtroBuscar   = trim((string) ($_GET['q'] ?? ''));
+        $filtroTipo     = strtoupper(self::strSub(trim((string) ($_GET['tipo'] ?? '')), 0, 1));
+        $filtroDivision = strtoupper(trim((string) ($_GET['division'] ?? '')));
+        $filtroEstado   = strtoupper(self::strSub(trim((string) ($_GET['estado'] ?? '')), 0, 1));
+
+        if ($filtroTipo !== '' && !in_array($filtroTipo, $tiposValidos, true)) {
+            $filtroTipo = '';
+        }
+        if ($filtroDivision !== '' && !in_array($filtroDivision, $divisionesValidas, true)) {
+            $filtroDivision = '';
+        }
         if ($filtroEstado !== '' && !in_array($filtroEstado, $estadosValidos, true)) {
             $filtroEstado = '';
         }
@@ -465,11 +510,15 @@ final class PlantillasController
             $params[':q'] = '%' . $filtroBuscar . '%';
         }
         if ($filtroTipo !== '') {
-            $where[] = 'p.Tipo = :tipo';
+            $where[] = 'UPPER(LTRIM(RTRIM(COALESCE(p.Tipo, \'\')))) = :tipo';
             $params[':tipo'] = $filtroTipo;
         }
+        if ($filtroDivision !== '') {
+            $where[] = 'UPPER(LTRIM(RTRIM(COALESCE(p.Division, \'\')))) = :division';
+            $params[':division'] = $filtroDivision;
+        }
         if ($filtroEstado !== '') {
-            $where[] = 'p.Estado = :estado';
+            $where[] = 'UPPER(LTRIM(RTRIM(COALESCE(p.Estado, \'\')))) = :estado';
             $params[':estado'] = $filtroEstado;
         }
 
@@ -484,6 +533,7 @@ final class PlantillasController
                 p.idNo_Referencia,
                 p.Descripcion,
                 p.Tipo,
+                p.Division,
                 p.Estado,
                 p.FechaInicio,
                 p.FechaFinal,
@@ -496,6 +546,7 @@ final class PlantillasController
                 p.idNo_Referencia,
                 p.Descripcion,
                 p.Tipo,
+                p.Division,
                 p.Estado,
                 p.FechaInicio,
                 p.FechaFinal,
@@ -517,6 +568,7 @@ final class PlantillasController
             'flashErr'       => $flashErr,
             'filtroBuscar'   => $filtroBuscar,
             'filtroTipo'     => $filtroTipo,
+            'filtroDivision' => $filtroDivision,
             'filtroEstado'   => $filtroEstado,
             'plantillas'     => $plantillas,
             'conteosLotes'   => $conteosDetalle['lotes'],

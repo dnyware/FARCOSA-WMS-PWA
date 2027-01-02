@@ -1,4 +1,4 @@
-import { apiListarArticulos } from './api.js';
+import { apiListarArticulos, apiListarLotes } from './api.js';
 import { actualizarHeaderConteo, cargarUbicacionesPorRack, getContextoPlantilla } from './plantilla.js';
 import { guardarCola, state } from './state.js';
 
@@ -8,6 +8,9 @@ let editIdNoGeneral = null;
 let seriesActuales = [];
 let articuloSeleccionado = null;
 let cargandoArticulos = false;
+let divisionCargada = '';
+let lotesActuales = [];
+let loteSeq = 0;
 
 const ICON_SEARCH_SVG = `
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -69,6 +72,19 @@ function normalizarArticulo(raw) {
   };
 }
 
+function normalizarLote(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const lote = norm(raw.lote ?? raw.Lote ?? '');
+  if (!lote) return null;
+  return {
+    lote,
+    bodega: norm(raw.bodega ?? raw.Bodega ?? ''),
+    localizacion: norm(raw.localizacion ?? raw.LocalizacionNombre ?? ''),
+    cantidadTeorica: Number(raw.cantidad_teorica ?? raw.Cantidad ?? 0),
+    fechaVencimiento: String(raw.fecha_vencimiento ?? raw.FechaVencimiento ?? '').slice(0, 10)
+  };
+}
+
 function obtenerCatalogoArticulos() {
   const fuente = Array.isArray(state.articulos)
     ? state.articulos
@@ -79,29 +95,42 @@ function obtenerCatalogoArticulos() {
   return fuente.map(normalizarArticulo).filter(Boolean);
 }
 
-async function asegurarArticulosCargados() {
-  const actuales = obtenerCatalogoArticulos();
-  if (actuales.length > 0 || cargandoArticulos || !navigator.onLine) {
-    return actuales;
+export async function recargarCatalogoArticulos(division = '', forzar = false) {
+  const divNorm = norm(division || getContextoPlantilla().division || '');
+  if (!navigator.onLine) {
+    return obtenerCatalogoArticulos();
+  }
+  if (!forzar && divNorm === divisionCargada && obtenerCatalogoArticulos().length > 0) {
+    return obtenerCatalogoArticulos();
+  }
+  if (cargandoArticulos) {
+    return obtenerCatalogoArticulos();
   }
 
   cargandoArticulos = true;
   try {
-    const ctx = getContextoPlantilla();
-    let rows = await apiListarArticulos(ctx.division || '');
-    if ((!Array.isArray(rows) || rows.length === 0) && ctx.division) {
-      rows = await apiListarArticulos('');
-    }
-    if (Array.isArray(rows) && rows.length > 0) {
-      state.articulos = rows;
-    }
+    const rows = await apiListarArticulos(divNorm);
+    state.articulos = Array.isArray(rows) ? rows : [];
+    divisionCargada = divNorm;
   } catch {
-    // Si falla el fetch, se mantiene lo que haya en state
+    // Mantiene el catálogo previo si falla la red
   } finally {
     cargandoArticulos = false;
   }
 
   return obtenerCatalogoArticulos();
+}
+
+async function asegurarArticulosCargados() {
+  const divActual = norm(getContextoPlantilla().division || '');
+  if (divActual && divActual !== divisionCargada) {
+    return recargarCatalogoArticulos(divActual, true);
+  }
+  const actuales = obtenerCatalogoArticulos();
+  if (actuales.length > 0) {
+    return actuales;
+  }
+  return recargarCatalogoArticulos(divActual, false);
 }
 
 function getUsuarioActivo() {
@@ -165,6 +194,92 @@ function actualizarInfoArticulo() {
   info.textContent = partes.join(' · ');
 }
 
+function sincronizarVenceDesdeLote(loteValor) {
+  const txtVence = document.getElementById('txtVence');
+  if (!txtVence) return;
+  const val = norm(loteValor);
+  if (!val || val === 'ND') {
+    txtVence.value = '';
+    return;
+  }
+  const encontrado = lotesActuales.find((item) => item.lote === val);
+  if (encontrado?.fechaVencimiento) {
+    txtVence.value = encontrado.fechaVencimiento;
+  }
+}
+
+function poblarSelectLotes(lotes, lotePreferido = '', vencePreferido = '') {
+  const selLote = document.getElementById('selLote');
+  const txtVence = document.getElementById('txtVence');
+  if (!selLote) return;
+
+  const ctx = getContextoPlantilla();
+  const bodCtx = norm(ctx.bodega);
+  const locCtx = norm(document.getElementById('txtUbicacion')?.value || '');
+
+  lotesActuales = Array.isArray(lotes) ? lotes.map(normalizarLote).filter(Boolean) : [];
+
+  const opciones = ['<option value="ND">ND</option>'];
+  const vistos = new Set(['ND']);
+
+  for (const item of lotesActuales) {
+    const extras = [];
+    if (item.bodega && item.bodega !== bodCtx) extras.push(`Bod:${item.bodega}`);
+    if (item.localizacion && item.localizacion !== locCtx) extras.push(`Loc:${item.localizacion}`);
+    if (item.fechaVencimiento) extras.push(`Vence:${item.fechaVencimiento}`);
+    const label = extras.length ? `${item.lote} (${extras.join(' · ')})` : item.lote;
+
+    opciones.push(`<option value="${item.lote}">${label}</option>`);
+    vistos.add(item.lote);
+  }
+
+  const preferido = norm(lotePreferido || selLote.value || 'ND');
+  if (preferido && !vistos.has(preferido)) {
+    opciones.push(`<option value="${preferido}">${preferido}</option>`);
+  }
+
+  selLote.innerHTML = opciones.join('');
+  selLote.value = preferido || 'ND';
+
+  if (vencePreferido) {
+    if (txtVence) txtVence.value = vencePreferido;
+  } else {
+    sincronizarVenceDesdeLote(selLote.value);
+  }
+}
+
+export async function cargarLotesPorArticulo(articuloCodigo, lotePreferido = '', vencePreferido = '') {
+  const art = norm(articuloCodigo);
+  const seq = ++loteSeq;
+
+  if (!art) {
+    poblarSelectLotes([], lotePreferido || 'ND', vencePreferido);
+    return;
+  }
+
+  const ctx = getContextoPlantilla();
+  const ubicacionActual = norm(document.getElementById('txtUbicacion')?.value || '');
+
+  if (!navigator.onLine) {
+    poblarSelectLotes([], lotePreferido || 'ND', vencePreferido);
+    return;
+  }
+
+  try {
+    const rows = await apiListarLotes({
+      idNo_Referencia: ctx.idNo_Referencia || 0,
+      articulo: art,
+      bodega: ctx.bodega || '',
+      ubicacion: ubicacionActual
+    });
+    if (seq !== loteSeq) return;
+    poblarSelectLotes(Array.isArray(rows) ? rows : [], lotePreferido, vencePreferido);
+  } catch {
+    if (seq !== loteSeq) return;
+    poblarSelectLotes([], lotePreferido || 'ND', vencePreferido);
+  }
+}
+
 function actualizarBotonResetModal() {
   const input = document.getElementById('txtBuscarModal');
   const btn = document.getElementById('btnLimpiarModal');
@@ -226,13 +341,14 @@ function renderResultadosModal() {
     .join('');
 
   cont.querySelectorAll('[data-idx-art]').forEach((el) => {
-    el.onclick = () => {
+    el.onclick = async () => {
       const art = items[Number(el.dataset.idxArt)];
       if (!art) return;
       articuloSeleccionado = art;
       document.getElementById('txtArticulo').value = art.codigo;
       actualizarInfoArticulo();
       cerrarModalArticulo();
+      await cargarLotesPorArticulo(art.codigo);
     };
   });
 }
@@ -247,9 +363,10 @@ export async function abrirModalArticulo(textoInicial = '') {
   modal.classList.add('open');
   input.focus();
 
-  if (obtenerCatalogoArticulos().length === 0 && cont) {
-    cont.innerHTML = '<div class="muted mt-8">Cargando catálogo de artículos...</div>';
-    await asegurarArticulosCargados();
+  const divActual = norm(getContextoPlantilla().division || '');
+  if ((divActual && divActual !== divisionCargada) || obtenerCatalogoArticulos().length === 0) {
+    if (cont) cont.innerHTML = '<div class="muted mt-8">Cargando catálogo de artículos...</div>';
+    await recargarCatalogoArticulos(divActual, true);
   }
 
   renderResultadosModal();
@@ -264,13 +381,13 @@ export function limpiarFormulario(mantenerUbicacion = true) {
   editClientUuid = null;
   editIdNoGeneral = null;
   articuloSeleccionado = null;
+  lotesActuales = [];
   seriesActuales = [];
   setBannerEdicion(false);
 
   document.getElementById('txtArticulo').value = '';
   actualizarInfoArticulo();
-  document.getElementById('selLote').value = '';
-  document.getElementById('txtVence').value = '';
+  poblarSelectLotes([], 'ND', '');
   document.getElementById('txtCantidad').value = '0';
   document.getElementById('txtNota').value = '';
   document.getElementById('txtSerie').value = '';
@@ -281,7 +398,7 @@ export function limpiarFormulario(mantenerUbicacion = true) {
   renderSeries();
 }
 
-export function cargarRegistroEnConteo(reg) {
+export async function cargarRegistroEnConteo(reg) {
   if (!reg) return;
   editClientUuid = reg.clientUuid || null;
   editIdNoGeneral = reg.idNo_general ?? null;
@@ -307,19 +424,8 @@ export function cargarRegistroEnConteo(reg) {
     if (selLoc) selLoc.value = reg.ubicacion;
   }
 
-  const selLote = document.getElementById('selLote');
-  if (selLote) {
-    const loteVal = reg.lote || 'ND';
-    if (![...selLote.options].some((o) => o.value === loteVal)) {
-      const opt = document.createElement('option');
-      opt.value = loteVal;
-      opt.textContent = loteVal;
-      selLote.appendChild(opt);
-    }
-    selLote.value = loteVal;
-  }
+  await cargarLotesPorArticulo(reg.articulo || '', reg.lote || 'ND', reg.vence || '');
 
-  document.getElementById('txtVence').value = reg.vence || '';
   document.getElementById('txtCantidad').value = String(reg.cantidad ?? 0);
   document.getElementById('txtNota').value = reg.nota || '';
   seriesActuales = Array.isArray(reg.series) ? [...reg.series] : [];
@@ -499,13 +605,28 @@ export function initConteo(onColaActualizada) {
   }
 
   const txtArt = document.getElementById('txtArticulo');
-  txtArt.addEventListener('keydown', (e) => {
+  txtArt.addEventListener('keydown', async (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
       abrirModalArticulo(txtArt.value);
     }
   });
+  txtArt.addEventListener('change', () => {
+    cargarLotesPorArticulo(txtArt.value);
+  });
   document.getElementById('btnBuscarArticulo').onclick = () => abrirModalArticulo(txtArt.value);
+
+  document.getElementById('selLote').onchange = (e) => {
+    sincronizarVenceDesdeLote(e.target.value);
+  };
+
+  document.getElementById('txtUbicacion').onchange = () => {
+    const artActual = norm(document.getElementById('txtArticulo').value);
+    const loteActual = norm(document.getElementById('selLote').value);
+    if (artActual && lotesActuales.length) {
+      poblarSelectLotes(lotesActuales, loteActual, document.getElementById('txtVence').value);
+    }
+  };
 
   const agregarSerie = () => {
     const inp = document.getElementById('txtSerie');

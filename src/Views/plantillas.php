@@ -7,6 +7,7 @@ declare(strict_types=1);
  * @var ?string $flashErr
  * @var string $filtroBuscar
  * @var string $filtroTipo
+ * @var string $filtroDivision
  * @var string $filtroEstado
  * @var list<array<string, mixed>> $plantillas
  * @var array<int, int> $conteosLotes
@@ -14,16 +15,17 @@ declare(strict_types=1);
  * @var bool $canImport
  */
 
-$csrfToken     = isset($csrfToken) ? (string) $csrfToken : '';
-$flashOk       = $flashOk ?? null;
-$flashErr      = $flashErr ?? null;
-$filtroBuscar  = (string) ($filtroBuscar ?? '');
-$filtroTipo    = (string) ($filtroTipo ?? '');
-$filtroEstado  = (string) ($filtroEstado ?? '');
-$plantillas    = is_array($plantillas ?? null) ? $plantillas : [];
-$conteosLotes  = is_array($conteosLotes ?? null) ? $conteosLotes : [];
-$conteosSeries = is_array($conteosSeries ?? null) ? $conteosSeries : [];
-$canImport     = (bool) ($canImport ?? false);
+$csrfToken      = isset($csrfToken) ? (string) $csrfToken : '';
+$flashOk        = $flashOk ?? null;
+$flashErr       = $flashErr ?? null;
+$filtroBuscar   = (string) ($filtroBuscar ?? '');
+$filtroTipo     = (string) ($filtroTipo ?? '');
+$filtroDivision = (string) ($filtroDivision ?? '');
+$filtroEstado   = (string) ($filtroEstado ?? '');
+$plantillas     = is_array($plantillas ?? null) ? $plantillas : [];
+$conteosLotes   = is_array($conteosLotes ?? null) ? $conteosLotes : [];
+$conteosSeries  = is_array($conteosSeries ?? null) ? $conteosSeries : [];
+$canImport      = (bool) ($canImport ?? false);
 
 $canCrear  = Auth::can('PLANTILLAS.CREAR');
 $canEstado = Auth::can('PLANTILLAS.ESTADO');
@@ -110,7 +112,17 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
       <label for="pltFiltroQ" class="visually-hidden">Buscar plantilla</label>
       <input id="pltFiltroQ" type="text" name="q" class="form-control form-control-sm" style="width:200px;" value="<?= htmlspecialchars($filtroBuscar, ENT_QUOTES, 'UTF-8') ?>" placeholder="ID, descripción o nota...">
       <label for="pltFiltroTipo" class="visually-hidden">Tipo</label>
-      <input id="pltFiltroTipo" type="text" name="tipo" class="form-control form-control-sm text-uppercase" style="width:90px;" maxlength="1" value="<?= htmlspecialchars($filtroTipo, ENT_QUOTES, 'UTF-8') ?>" placeholder="Tipo">
+      <select id="pltFiltroTipo" name="tipo" class="form-select form-select-sm" style="width:130px;">
+        <option value="" <?= $filtroTipo === '' ? 'selected' : '' ?>>Todo tipo</option>
+        <option value="A" <?= $filtroTipo === 'A' ? 'selected' : '' ?>>A · Anual</option>
+        <option value="C" <?= $filtroTipo === 'C' ? 'selected' : '' ?>>C · Cíclico</option>
+      </select>
+      <label for="pltFiltroDivision" class="visually-hidden">División</label>
+      <select id="pltFiltroDivision" name="division" class="form-select form-select-sm" style="width:140px;">
+        <option value="" <?= $filtroDivision === '' ? 'selected' : '' ?>>Todas div.</option>
+        <option value="FARMACO" <?= $filtroDivision === 'FARMACO' ? 'selected' : '' ?>>FARMACO</option>
+        <option value="CONSUMO" <?= $filtroDivision === 'CONSUMO' ? 'selected' : '' ?>>CONSUMO</option>
+      </select>
       <label for="pltFiltroEstado" class="visually-hidden">Estado</label>
       <select id="pltFiltroEstado" name="estado" class="form-select form-select-sm" style="width:140px;">
         <option value="" <?= $filtroEstado === '' ? 'selected' : '' ?>>Todos</option>
@@ -131,6 +143,7 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
           <th>REF #</th>
           <th>DESCRIPCIÓN</th>
           <th>TIPO</th>
+          <th>DIVISIÓN</th>
           <th>INICIO</th>
           <th>FINAL</th>
           <th>ESTADO</th>
@@ -143,31 +156,49 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
       <tbody>
         <?php if (empty($plantillas)): ?>
           <tr>
-            <td colspan="10" class="text-center text-muted py-4">No hay plantillas registradas.</td>
+            <td colspan="11" class="text-center text-muted py-4">No hay plantillas registradas.</td>
           </tr>
         <?php else: ?>
           <?php foreach ($plantillas as $p): ?>
             <?php
-              $idRef    = (int) ($p['idNo_Referencia'] ?? 0);
-              $desc     = (string) ($p['Descripcion'] ?? '');
-              $tipo     = (string) ($p['Tipo'] ?? '');
-              $estado   = (string) ($p['Estado'] ?? '');
-              $fIni     = substr((string) ($p['FechaInicio'] ?? ''), 0, 10);
-              $fFin     = substr((string) ($p['FechaFinal'] ?? ''), 0, 10);
-              $nota     = (string) ($p['Nota'] ?? '');
-              $totItems = (int) ($p['TotalCargados'] ?? 0);
-              $totLocal = (float) ($p['TotalLocal'] ?? 0);
-              $totUsd   = (float) ($p['TotalDolar'] ?? 0);
-              $cntLotes = (int) ($conteosLotes[$idRef] ?? 0);
-              $cntSeries= (int) ($conteosSeries[$idRef] ?? 0);
-              $activa   = $estado === 'A';
-              $nextEst  = $activa ? 'P' : 'A';
-              $lblEst   = $activa ? 'Pasar a Proceso (P)' : 'Activar (A)';
+              $idRef      = (int) ($p['idNo_Referencia'] ?? 0);
+              $desc       = (string) ($p['Descripcion'] ?? '');
+              $tipo       = strtoupper(trim((string) ($p['Tipo'] ?? '')));
+              $division   = strtoupper(trim((string) ($p['Division'] ?? '')));
+              $estado     = strtoupper(trim((string) ($p['Estado'] ?? '')));
+              $fIni       = substr((string) ($p['FechaInicio'] ?? ''), 0, 10);
+              $fFin       = substr((string) ($p['FechaFinal'] ?? ''), 0, 10);
+              $nota       = (string) ($p['Nota'] ?? '');
+              $totItems   = (int) ($p['TotalCargados'] ?? 0);
+              $totLocal   = (float) ($p['TotalLocal'] ?? 0);
+              $totUsd     = (float) ($p['TotalDolar'] ?? 0);
+              $cntLotes   = (int) ($conteosLotes[$idRef] ?? 0);
+              $cntSeries  = (int) ($conteosSeries[$idRef] ?? 0);
+              $activa     = $estado === 'A';
+              $cerrada    = $estado === 'C';
+              $divValida  = in_array($division, ['FARMACO', 'CONSUMO'], true);
+              $puedeCarga = !$cerrada && $divValida;
+              $nextEst    = $activa ? 'P' : 'A';
+              $lblEst     = $activa ? 'Pasar a Proceso (P)' : 'Activar (A)';
+              $tipoLbl    = match ($tipo) {
+                  'A' => 'A · Anual',
+                  'C' => 'C · Cíclico',
+                  default => $tipo !== '' ? $tipo : '—',
+              };
             ?>
             <tr>
               <td><span class="wms-pill-code">#<?= $idRef ?></span></td>
               <td class="fw-semibold"><?= htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') ?></td>
-              <td><span class="badge text-bg-light border text-dark"><?= htmlspecialchars($tipo, ENT_QUOTES, 'UTF-8') ?></span></td>
+              <td class="text-nowrap"><span class="badge text-bg-light border text-dark"><?= htmlspecialchars($tipoLbl, ENT_QUOTES, 'UTF-8') ?></span></td>
+              <td class="text-nowrap">
+                <?php if ($division === 'FARMACO'): ?>
+                  <span class="badge text-bg-info-subtle text-info-emphasis border border-info-subtle">FARMACO</span>
+                <?php elseif ($division === 'CONSUMO'): ?>
+                  <span class="badge text-bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle">CONSUMO</span>
+                <?php else: ?>
+                  <span class="badge text-bg-danger-subtle text-danger border border-danger-subtle"><?= htmlspecialchars($division !== '' ? $division : 'SIN DIV.', ENT_QUOTES, 'UTF-8') ?></span>
+                <?php endif; ?>
+              </td>
               <td class="small text-nowrap"><?= htmlspecialchars($fIni, ENT_QUOTES, 'UTF-8') ?></td>
               <td class="small text-nowrap"><?= htmlspecialchars($fFin, ENT_QUOTES, 'UTF-8') ?></td>
               <td>
@@ -196,11 +227,14 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
                   <button
                     type="button"
                     class="btn btn-outline-success wms-action-btn btn-cargar-costos me-1"
-                    title="Carga Masiva (Costos, Lotes y Series)"
+                    title="<?= $puedeCarga ? 'Carga Masiva (Costos, Lotes y Series)' : 'Bloqueado: plantilla cerrada o sin división válida' ?>"
                     aria-label="Carga Masiva (Costos, Lotes y Series)"
                     data-bs-toggle="modal"
                     data-bs-target="#modalCargaCostos"
                     data-id="<?= $idRef ?>"
+                    data-estado="<?= htmlspecialchars($estado, ENT_QUOTES, 'UTF-8') ?>"
+                    data-division="<?= htmlspecialchars($division, ENT_QUOTES, 'UTF-8') ?>"
+                    <?= $puedeCarga ? '' : 'disabled' ?>
                   >
                     <i class="bi bi-cloud-upload" role="img" aria-label="Carga Masiva"></i>
                   </button>
@@ -226,6 +260,7 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
                     data-id="<?= $idRef ?>"
                     data-desc="<?= htmlspecialchars($desc, ENT_QUOTES, 'UTF-8') ?>"
                     data-tipo="<?= htmlspecialchars($tipo, ENT_QUOTES, 'UTF-8') ?>"
+                    data-division="<?= htmlspecialchars($division, ENT_QUOTES, 'UTF-8') ?>"
                     data-estado="<?= htmlspecialchars($estado, ENT_QUOTES, 'UTF-8') ?>"
                     data-fini="<?= htmlspecialchars($fIni, ENT_QUOTES, 'UTF-8') ?>"
                     data-ffin="<?= htmlspecialchars($fFin, ENT_QUOTES, 'UTF-8') ?>"
@@ -277,10 +312,23 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
             <select id="cargaIdRefGlobal" class="form-select form-select-sm" required>
               <option value="">Selecciona...</option>
               <?php foreach ($plantillas as $p): ?>
-                <?php $idOpt = (int) ($p['idNo_Referencia'] ?? 0); ?>
-                <option value="<?= $idOpt ?>">#<?= $idOpt ?> — <?= htmlspecialchars((string) ($p['Descripcion'] ?? ''), ENT_QUOTES, 'UTF-8') ?></option>
+                <?php
+                  $idOpt      = (int) ($p['idNo_Referencia'] ?? 0);
+                  $estOpt     = strtoupper(trim((string) ($p['Estado'] ?? '')));
+                  $divOpt     = strtoupper(trim((string) ($p['Division'] ?? '')));
+                  $optBloq    = ($estOpt === 'C') || !in_array($divOpt, ['FARMACO', 'CONSUMO'], true);
+                ?>
+                <option
+                  value="<?= $idOpt ?>"
+                  data-estado="<?= htmlspecialchars($estOpt, ENT_QUOTES, 'UTF-8') ?>"
+                  data-division="<?= htmlspecialchars($divOpt, ENT_QUOTES, 'UTF-8') ?>"
+                  <?= $optBloq ? 'disabled' : '' ?>
+                >
+                  #<?= $idOpt ?> — <?= htmlspecialchars((string) ($p['Descripcion'] ?? ''), ENT_QUOTES, 'UTF-8') ?> [<?= htmlspecialchars($divOpt ?: '?', ENT_QUOTES, 'UTF-8') ?> · <?= htmlspecialchars($estOpt ?: '?', ENT_QUOTES, 'UTF-8') ?>]
+                </option>
               <?php endforeach; ?>
             </select>
+            <div class="alert alert-warning py-1 px-2 small mt-2 d-none" id="alertaGuardCarga"></div>
           </div>
 
           <ul class="nav nav-tabs mb-3" id="tabsCargaPlantilla" role="tablist">
@@ -302,43 +350,45 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
           </ul>
 
           <div class="tab-content">
-            <!-- Pestaña 1: Existencia y Costos -->
             <div class="tab-pane fade show active" id="tab-costos" role="tabpanel">
               <form method="post" action="/?r=plantillas" enctype="multipart/form-data" class="row g-3 form-carga-plantilla">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
                 <input type="hidden" name="action" value="carga_masiva_existencia_costos">
                 <input type="hidden" name="idNo_Referencia" class="js-id-ref-sync" value="">
 
-                <div class="col-md-6">
+                <div class="col-md-4">
                   <label for="cargaBodDef" class="form-label small fw-semibold">Bodega defecto</label>
                   <input type="text" name="BodegaDefault" id="cargaBodDef" class="form-control form-control-sm text-uppercase" maxlength="4" placeholder="EJ. C01">
                 </div>
-                <div class="col-md-6">
+                <div class="col-md-4">
                   <label for="cargaMonDef" class="form-label small fw-semibold">Moneda defecto</label>
                   <select name="MonedaDefault" id="cargaMonDef" class="form-select form-select-sm">
                     <option value="NIO" selected>NIO</option>
                     <option value="USD">USD</option>
                   </select>
                 </div>
+                <div class="col-md-4">
+                  <label for="tasaCambioCostos" class="form-label small fw-semibold">Tasa de cambio (NIO/USD) *</label>
+                  <input type="number" name="tasa_cambio" id="tasaCambioCostos" class="form-control form-control-sm" step="0.0001" min="0.0001" placeholder="Ej. 36.6243" required>
+                </div>
                 <div class="col-12">
                   <label for="archivoCsvCostos" class="form-label small fw-semibold">Archivo CSV *</label>
                   <input type="file" name="archivo_csv_costos" id="archivoCsvCostos" class="form-control form-control-sm" accept=".csv,.txt" required>
                   <div class="form-text">
-                    Columnas: <code>Bodega,Articulo,Descripcion,Cantidad,CostoUnitario,CostoTotal,Moneda</code> (opcional: <code>CostoUnitarioLocal,CostoTotalLocal,CostoUnitarioDolar,CostoTotalDolar</code>)
+                    Columnas: <code>Bodega,Articulo,Descripcion,Cantidad,CostoUnitario,CostoTotal,Moneda</code> (opcional: <code>CostoUnitarioLocal,CostoTotalLocal,CostoUnitarioDolar,CostoTotalDolar</code>). Si faltan en la moneda contraria, se calculan con la tasa de cambio.
                   </div>
                 </div>
                 <div class="col-12 d-flex justify-content-between align-items-center">
                   <a href="#" class="btn btn-outline-secondary btn-sm js-export-link" data-export="existencia_costos_csv">
                     <i class="bi bi-download me-1" aria-hidden="true"></i>Descargar CSV / Plantilla
                   </a>
-                  <button type="submit" class="btn btn-success btn-sm">
+                  <button type="submit" class="btn btn-success btn-sm js-btn-importar">
                     <i class="bi bi-cloud-upload me-1" aria-hidden="true"></i>Importar Costos
                   </button>
                 </div>
               </form>
             </div>
 
-            <!-- Pestaña 2: Lotes -->
             <div class="tab-pane fade" id="tab-lotes" role="tabpanel">
               <form method="post" action="/?r=plantillas" enctype="multipart/form-data" class="row g-3 form-carga-plantilla">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
@@ -349,21 +399,20 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
                   <label for="archivoCsvLotes" class="form-label small fw-semibold">Archivo CSV de Lotes *</label>
                   <input type="file" name="archivo_csv_lotes" id="archivoCsvLotes" class="form-control form-control-sm" accept=".csv,.txt" required>
                   <div class="form-text">
-                    Columnas: <code>Articulo,Bodega,LocalizacionNombre,Lote,Cantidad</code>
+                    Columnas: <code>Articulo,Bodega,LocalizacionNombre,Lote,Cantidad,FechaVencimiento</code> (<code>FechaVencimiento</code> en formato <code>YYYY-MM-DD</code>; obligatoria en Fármaco / lotes con vencimiento)
                   </div>
                 </div>
                 <div class="col-12 d-flex justify-content-between align-items-center">
                   <a href="#" class="btn btn-outline-secondary btn-sm js-export-link" data-export="ex_lote_csv">
                     <i class="bi bi-download me-1" aria-hidden="true"></i>Descargar CSV / Plantilla Lotes
                   </a>
-                  <button type="submit" class="btn btn-success btn-sm">
+                  <button type="submit" class="btn btn-success btn-sm js-btn-importar">
                     <i class="bi bi-cloud-upload me-1" aria-hidden="true"></i>Importar Lotes
                   </button>
                 </div>
               </form>
             </div>
 
-            <!-- Pestaña 3: Series -->
             <div class="tab-pane fade" id="tab-series" role="tabpanel">
               <form method="post" action="/?r=plantillas" enctype="multipart/form-data" class="row g-3 form-carga-plantilla">
                 <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
@@ -381,7 +430,7 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
                   <a href="#" class="btn btn-outline-secondary btn-sm js-export-link" data-export="ex_serie_csv">
                     <i class="bi bi-download me-1" aria-hidden="true"></i>Descargar CSV / Plantilla Series
                   </a>
-                  <button type="submit" class="btn btn-success btn-sm">
+                  <button type="submit" class="btn btn-success btn-sm js-btn-importar">
                     <i class="bi bi-cloud-upload me-1" aria-hidden="true"></i>Importar Series
                   </button>
                 </div>
@@ -414,15 +463,25 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
         </div>
         <div class="modal-body row g-3">
-          <div class="col-md-8">
+          <div class="col-md-12">
             <label for="pltDesc" class="form-label small fw-semibold">Descripción (máx. 60) *</label>
             <input type="text" name="Descripcion" id="pltDesc" class="form-control form-control-sm" maxlength="60" required>
           </div>
-          <div class="col-md-2">
+          <div class="col-md-4">
             <label for="pltTipo" class="form-label small fw-semibold">Tipo *</label>
-            <input type="text" name="Tipo" id="pltTipo" class="form-control form-control-sm text-uppercase" maxlength="1" value="C" required>
+            <select name="Tipo" id="pltTipo" class="form-select form-select-sm" required>
+              <option value="A">A · Anual</option>
+              <option value="C">C · Cíclico</option>
+            </select>
           </div>
-          <div class="col-md-2">
+          <div class="col-md-4">
+            <label for="pltDivision" class="form-label small fw-semibold">División *</label>
+            <select name="Division" id="pltDivision" class="form-select form-select-sm" required>
+              <option value="FARMACO">FARMACO</option>
+              <option value="CONSUMO">CONSUMO</option>
+            </select>
+          </div>
+          <div class="col-md-4">
             <label for="pltEstado" class="form-label small fw-semibold">Estado *</label>
             <select name="Estado" id="pltEstado" class="form-select form-select-sm" required>
               <option value="A">A · Activa</option>
@@ -458,6 +517,35 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
 (() => {
   const hoy = new Date().toISOString().slice(0, 10);
   const selGlobal = document.getElementById('cargaIdRefGlobal');
+  const alertaGuard = document.getElementById('alertaGuardCarga');
+  const tcInput = document.getElementById('tasaCambioCostos');
+
+  const validarSeleccionCarga = () => {
+    const opt = selGlobal?.selectedOptions?.[0];
+    const val = String(selGlobal?.value || '');
+    const estado = String(opt?.dataset?.estado || '').toUpperCase();
+    const division = String(opt?.dataset?.division || '').toUpperCase();
+    const bloqueada = !val || estado === 'C' || !['FARMACO', 'CONSUMO'].includes(division);
+
+    if (alertaGuard) {
+      if (estado === 'C') {
+        alertaGuard.textContent = 'Plantilla cerrada (C): no se permiten cargas masivas ni modificaciones.';
+        alertaGuard.classList.remove('d-none');
+      } else if (val && !['FARMACO', 'CONSUMO'].includes(division)) {
+        alertaGuard.textContent = `División "${division || 'VACÍA'}" no válida para carga masiva (solo FARMACO o CONSUMO).`;
+        alertaGuard.classList.remove('d-none');
+      } else {
+        alertaGuard.textContent = '';
+        alertaGuard.classList.add('d-none');
+      }
+    }
+
+    document.querySelectorAll('.js-btn-importar').forEach(btn => {
+      btn.disabled = bloqueada;
+    });
+
+    return !bloqueada;
+  };
 
   const syncModalPlantilla = (idVal) => {
     const val = String(idVal || '');
@@ -470,6 +558,7 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
         ? `/?r=plantillas&export=${encodeURIComponent(exp)}&id=${encodeURIComponent(val)}`
         : '#';
     });
+    validarSeleccionCarga();
   };
 
   selGlobal?.addEventListener('change', () => syncModalPlantilla(selGlobal.value));
@@ -483,6 +572,21 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
         return;
       }
       syncModalPlantilla(val);
+      if (!validarSeleccionCarga()) {
+        e.preventDefault();
+        alert('La plantilla seleccionada está cerrada o no tiene una División válida.');
+        return;
+      }
+
+      const action = form.querySelector('input[name="action"]')?.value || '';
+      if (action === 'carga_masiva_existencia_costos') {
+        const tc = Number.parseFloat(String(tcInput?.value || '').replace(',', '.'));
+        if (!Number.isFinite(tc) || tc <= 0) {
+          e.preventDefault();
+          alert('Ingresa una tasa de cambio (NIO/USD) mayor que cero.');
+          tcInput?.focus();
+        }
+      }
     });
   });
 
@@ -491,8 +595,9 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
     document.getElementById('pltId').value = '0';
     document.getElementById('modalPlantillaTitulo').textContent = 'Nueva Plantilla';
     document.getElementById('pltDesc').value = '';
-    document.getElementById('pltTipo').value = 'C';
-    document.getElementById('pltEstado').value = 'A';
+    document.getElementById('pltTipo').value = 'A';
+    document.getElementById('pltDivision').value = 'FARMACO';
+    document.getElementById('pltEstado').value = 'P';
     document.getElementById('pltFechaInicio').value = hoy;
     document.getElementById('pltFechaFinal').value = hoy;
     document.getElementById('pltNota').value = '';
@@ -504,8 +609,9 @@ $canEstado = Auth::can('PLANTILLAS.ESTADO');
       document.getElementById('pltId').value = btn.dataset.id || '0';
       document.getElementById('modalPlantillaTitulo').textContent = 'Editar Plantilla #' + (btn.dataset.id || '');
       document.getElementById('pltDesc').value = btn.dataset.desc || '';
-      document.getElementById('pltTipo').value = btn.dataset.tipo || 'C';
-      document.getElementById('pltEstado').value = btn.dataset.estado || 'A';
+      document.getElementById('pltTipo').value = btn.dataset.tipo || 'A';
+      document.getElementById('pltDivision').value = btn.dataset.division || 'CONSUMO';
+      document.getElementById('pltEstado').value = btn.dataset.estado || 'P';
       document.getElementById('pltFechaInicio').value = btn.dataset.fini || hoy;
       document.getElementById('pltFechaFinal').value = btn.dataset.ffin || hoy;
       document.getElementById('pltNota').value = btn.dataset.nota || '';

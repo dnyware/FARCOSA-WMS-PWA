@@ -46,4 +46,85 @@ final class PlantillaCostoService
             'select' => "{$cntExpr} AS TotalCargados, {$localExpr} AS TotalLocal, {$usdExpr} AS TotalDolar",
         ];
     }
+
+    /**
+     * Valida y normaliza la tasa de cambio enviada desde la pantalla (NIO por USD).
+     */
+    public static function normalizarTasaCambio(mixed $raw): float
+    {
+        if (is_string($raw)) {
+            $limpio = str_replace([' ', ','], ['', '.'], trim($raw));
+        } elseif (is_int($raw) || is_float($raw)) {
+            $limpio = (string) $raw;
+        } else {
+            throw new InvalidArgumentException('Tasa de cambio inválida.');
+        }
+
+        if ($limpio === '' || !is_numeric($limpio)) {
+            throw new InvalidArgumentException('Debe ingresar una tasa de cambio numérica mayor que cero.');
+        }
+
+        $tc = (float) $limpio;
+        if (!is_finite($tc) || $tc <= 0.0) {
+            throw new InvalidArgumentException('La tasa de cambio debe ser mayor que cero.');
+        }
+
+        return round($tc, 4);
+    }
+
+    /**
+     * Calcula CostoUnitarioLocal, CostoTotalLocal, CostoUnitarioDolar y CostoTotalDolar
+     * respetando valores explícitos > 0 y convirtiendo la contraparte faltante con $tc.
+     *
+     * @return array{
+     *   moneda: string,
+     *   tasa_cambio: float,
+     *   costo_unitario: float,
+     *   costo_total: float,
+     *   costo_unitario_local: float,
+     *   costo_total_local: float,
+     *   costo_unitario_dolar: float,
+     *   costo_total_dolar: float
+     * }
+     */
+    public static function calcularCostosConvertidos(
+        string $moneda,
+        float $cantidad,
+        float $costoUnitario,
+        ?float $costoTotal,
+        float $tasaCambio,
+        ?float $unitLocalCsv = null,
+        ?float $totalLocalCsv = null,
+        ?float $unitUsdCsv = null,
+        ?float $totalUsdCsv = null
+    ): array {
+        $tc = self::normalizarTasaCambio($tasaCambio);
+        $mon = strtoupper(trim($moneda)) === 'USD' ? 'USD' : 'NIO';
+
+        $unitBase  = round($costoUnitario, 4);
+        $totalBase = $costoTotal !== null ? round($costoTotal, 4) : round($cantidad * $unitBase, 4);
+
+        if ($mon === 'NIO') {
+            $unitLocal = ($unitLocalCsv !== null && $unitLocalCsv > 0.0) ? round($unitLocalCsv, 4) : $unitBase;
+            $totalLocal = ($totalLocalCsv !== null && $totalLocalCsv > 0.0) ? round($totalLocalCsv, 4) : $totalBase;
+            $unitUsd = ($unitUsdCsv !== null && $unitUsdCsv > 0.0) ? round($unitUsdCsv, 4) : round($unitLocal / $tc, 4);
+            $totalUsd = ($totalUsdCsv !== null && $totalUsdCsv > 0.0) ? round($totalUsdCsv, 4) : round($totalLocal / $tc, 4);
+        } else {
+            $unitUsd = ($unitUsdCsv !== null && $unitUsdCsv > 0.0) ? round($unitUsdCsv, 4) : $unitBase;
+            $totalUsd = ($totalUsdCsv !== null && $totalUsdCsv > 0.0) ? round($totalUsdCsv, 4) : $totalBase;
+            $unitLocal = ($unitLocalCsv !== null && $unitLocalCsv > 0.0) ? round($unitLocalCsv, 4) : round($unitUsd * $tc, 4);
+            $totalLocal = ($totalLocalCsv !== null && $totalLocalCsv > 0.0) ? round($totalLocalCsv, 4) : round($totalUsd * $tc, 4);
+        }
+
+        return [
+            'moneda'               => $mon,
+            'tasa_cambio'          => $tc,
+            'costo_unitario'       => $unitBase,
+            'costo_total'          => $totalBase,
+            'costo_unitario_local' => $unitLocal,
+            'costo_total_local'    => $totalLocal,
+            'costo_unitario_dolar' => $unitUsd,
+            'costo_total_dolar'    => $totalUsd,
+        ];
+    }
 }

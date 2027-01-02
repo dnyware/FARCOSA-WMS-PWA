@@ -9,24 +9,13 @@ if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     exit;
 }
 
-$serverName = getenv('DB_HOST') ?: '127.0.0.1';
-$database   = getenv('DB_NAME') ?: 'WMSApp_FARCOSA';
-$username   = getenv('DB_USER') ?: 'sa';
-$password   = getenv('DB_PASS') ?: 'Farcosa1.*';
+require_once __DIR__ . '/../src/Config/db.php';
 
 try {
-    $pdo = new PDO(
-        "sqlsrv:Server={$serverName};Database={$database};TrustServerCertificate=true",
-        $username,
-        $password,
-        [
-            PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        ]
-    );
+    $pdo = db();
 } catch (Throwable $e) {
     http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'Error de conexión a SQL Server.']);
+    echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
     exit;
 }
 
@@ -74,6 +63,7 @@ try {
             COALESCE(ic.LocalizacionNombre, '') AS LocalizacionNombre,
             COALESCE(ic.Rack, '') AS Rack,
             UPPER(LTRIM(RTRIM(ic.Articulo))) AS Articulo,
+            COALESCE(a.Descripcion, '') AS Descripcion,
             COALESCE(ic.Lote, 'ND') AS Lote,
             CONVERT(varchar(10), ic.Vence, 23) AS Vence,
             ic.Cantidad,
@@ -87,6 +77,12 @@ try {
             COALESCE(ic.SeriesEsperadas, 0) AS SeriesEsperadas,
             COALESCE(ic.SeriesCapturadas, 0) AS SeriesCapturadas
         FROM dbo.InventarioConteo ic
+        OUTER APPLY (
+            SELECT TOP (1) a1.Descripcion
+              FROM dbo.Articulos a1
+             WHERE UPPER(REPLACE(LTRIM(RTRIM(a1.Articulo)), ' ', '')) = UPPER(REPLACE(LTRIM(RTRIM(ic.Articulo)), ' ', ''))
+             ORDER BY a1.Activo DESC
+        ) a
         {$sqlWhere}
         ORDER BY ic.idNo_general DESC
     ";
@@ -138,7 +134,7 @@ try {
             'conteo'             => (int)$r['Conteo'],
             'usuario'            => (string)$r['Createby'],
             'articulo'           => (string)$r['Articulo'],
-            'descripcion'        => '',
+            'descripcion'        => (string)$r['Descripcion'],
             'reqLote'            => $lote !== 'ND',
             'reqSerie'           => $seriesEsp > 0 || count($series) > 0,
             'lote'               => $lote,
